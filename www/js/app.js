@@ -680,7 +680,12 @@ window.addEventListener('resize', moveGlide);
 render();
 runSync(false);
 
-/* ---------- auto-update: check once per open, Update / Not now only ---------- */
+/* ---------- auto-update: check once per open, Update / Not now only ----------
+   State machine in the sheet itself (never a disappearing toast):
+   available -> permission -> downloading % -> installing -> error+Retry.
+   Sheet stays open until the installer is launched; if the pop-up does
+   not appear, one Install button relaunches it from the downloaded file. */
+const UPDATE_KEY = 'dailyora.pendingUpdate';
 async function checkForUpdate() {
   if (!navigator.onLine) return;
   const plugin = window.Capacitor?.Plugins?.DailyOraUpdater;
@@ -696,28 +701,117 @@ async function checkForUpdate() {
     const match = /^v0\.1\.(\d+)$/.exec(release.tag_name || '');
     const asset = (release.assets || []).find((a) => a.name.endsWith('.apk'));
     if (!match || !asset) return;
-    if (Number(match[1]) <= Number(version.versionCode)) return;
-    openSheet(`<h2>Update available</h2>
-      <p class="hint">Daily Ora ${esc(release.tag_name)} is ready.
+    if (Number(match[1]) <= Number(version.versionCode)) {
+      localStorage.removeItem(UPDATE_KEY);
+      return;
+    }
+    const pending = { tag: release.tag_name, url: asset.browser_download_url };
+    localStorage.setItem(UPDATE_KEY, JSON.stringify(pending));
+    showUpdateSheet(plugin, pending, version.hasDownloadedUpdate ? 'downloaded' : 'available');
+  } catch { /* offline or rate-limited: stay quiet, planner still works */ }
+}
+
+function showUpdateSheet(plugin, pending, state, detail = '') {
+  const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
+  const views = {
+    available: `<h2>Update available</h2>
+      <p class="hint">Daily Ora ${esc(pending.tag)} is ready.
       Your tasks, habits and sync settings stay as they are.</p>
       <div class="sheet-actions">
         <button class="primary" id="updateNow">Update</button>
         <button class="ghost" data-act="close-sheet">Not now</button>
-      </div>`);
-    $('#updateNow').addEventListener('click', async () => {
-      toast('Downloading update…');
-      try {
-        const result = await plugin.installApk({ url: asset.browser_download_url });
-        if (result?.needsPermission) {
-          toast('Allow installs for Daily Ora, then tap Update again.');
-        } else {
-          closeSheet();
-          toast('Follow the install pop-up to finish.');
-        }
-      } catch {
-        toast('Update download failed. Check connection and try again.');
+      </div>`,
+    permission: `<h2>One permission first</h2>
+      <p class="hint">Android needs your OK before Daily Ora can install
+      its own update. Tap Continue, allow installs for Daily Ora, then
+      come back here — this screen will be waiting.</p>
+      <div class="sheet-actions">
+        <button class="primary" id="updateNow">Continue</button>
+        <button class="ghost" data-act="close-sheet">Not now</button>
+      </div>`,
+    downloading: `<h2>Downloading update</h2>
+      <p class="hint">Daily Ora ${esc(pending.tag)} — keep the app open.
+      The install pop-up appears here when the download finishes.</p>
+      <div class="progress-bar update-bar"><i id="updateBar" style="width:0%"></i></div>
+      <p class="progress-line"><b id="updatePct">0%</b>
+      <span id="updateSize"></span></p>`,
+    downloaded: `<h2>Update downloaded</h2>
+      <p class="hint">Daily Ora ${esc(pending.tag)} is on this phone.
+      Tap Install and follow the Android pop-up to finish.</p>
+      <div class="sheet-actions">
+        <button class="primary" id="updateInstall">Install</button>
+        <button class="ghost" data-act="close-sheet">Not now</button>
+      </div>`,
+    installing: `<h2>Installing</h2>
+      <p class="hint">Follow the Android install pop-up to finish.
+      If no pop-up appeared, tap Install again — the download is
+      already on this phone, nothing downloads twice.</p>
+      <div class="sheet-actions">
+        <button class="primary" id="updateInstall">Install</button>
+        <button class="ghost" data-act="close-sheet">Close</button>
+      </div>`,
+    error: `<h2>Update didn't finish</h2>
+      <p class="hint">${esc(detail || 'Something stopped the update.')}
+      Your planner and data are untouched.</p>
+      <div class="sheet-actions">
+        <button class="primary" id="updateNow">Retry</button>
+        <button class="ghost" data-act="close-sheet">Not now</button>
+      </div>`,
+  };
+  openSheet(views[state] || views.available);
+
+  const startDownload = async () => {
+    showUpdateSheet(plugin, pending, 'downloading');
+    const onProgress = (e) => {
+      const bar = $('#updateBar'); const pct = $('#updatePct'); const size = $('#updateSize');
+      if (!bar || !pct) return;
+      if (e.percent >= 0) { bar.style.width = `${e.percent}%`; pct.textContent = `${e.percent}%`; }
+      if (e.total > 0) size.textContent = `· ${mb(e.downloaded)} of ${mb(e.total)}`;
+    };
+    let handle;
+    try {
+      handle = await plugin.addListener?.('updateProgress', onProgress);
+      const result = await plugin.installApk({ url: pending.url });
+      if (result?.needsPermission) {
+        showUpdateSheet(plugin, pending, 'permission');
+      } else {
+        showUpdateSheet(plugin, pending, 'installing');
       }
-    });
-  } catch { /* offline or rate-limited: stay quiet, planner still works */ }
+    } catch (err) {
+      showUpdateSheet(plugin, pending, 'error',
+        String(err?.message || err || 'Download failed.'));
+    } finally {
+      handle?.remove?.();
+    }
+  };
+
+  $('#updateNow')?.addEventListener('click', async () => {
+    try {
+      const version = await plugin.getVersion();
+      if (version.canInstall === false) {
+        await plugin.requestInstallPermission();
+        showUpdateSheet(plugin, pending, 'permission');
+        const wait = setInterval(async () => {
+          if (!$('#updateNow')) { clearInterval(wait); return; }
+          const v = await plugin.getVersion().catch(() => null);
+          if (v?.canInstall) { clearInterval(wait); startDownload(); }
+        }, 1200);
+        setTimeout(() => clearInterval(wait), 120000);
+        return;
+      }
+    } catch { /* older plugin without permission API: try download path */ }
+    startDownload();
+  });
+
+  $('#updateInstall')?.addEventListener('click', async () => {
+    try {
+      const result = await plugin.installDownloaded();
+      if (result?.needsPermission) showUpdateSheet(plugin, pending, 'permission');
+      else showUpdateSheet(plugin, pending, 'installing');
+    } catch (err) {
+      showUpdateSheet(plugin, pending, 'error',
+        String(err?.message || err || 'Installer could not open.'));
+    }
+  });
 }
 checkForUpdate();

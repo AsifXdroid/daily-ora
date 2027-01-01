@@ -242,3 +242,7 @@ body.glass #pill{background:var(--glass);backdrop-filter:blur(18px);-webkit-back
 #pill button.active{color:#000}
 #pillGlide{top:6px;bottom:6px;background:#fff}
 @media (max-width:400px){#pill button{width:50px;height:46px}}
+
+/* update download progress: amber, visible, calm */
+.update-bar{height:6px;margin-top:22px}
+.update-bar i{transition:width 200ms var(--ease)}
