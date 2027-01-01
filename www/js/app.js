@@ -50,7 +50,7 @@ function setBanner(status) {
   lastSync = status;
   const el = $('#syncBanner');
   if (!status || status.state === 'ok') { el.classList.add('hidden'); el.innerHTML = ''; return; }
-  el.innerHTML = `<b>Couldn't check sync.</b> ${esc(status.message || '')}`;
+  el.innerHTML = `<b>Couldn't check sync.</b> ${esc(String(status.message || '').replace(/^couldn'?t check[^.]*\.\s*/i,''))}`;
   el.classList.remove('hidden');
 }
 
