@@ -1,0 +1,14 @@
+{
+  "name": "daily-ora-updater",
+  "version": "1.0.0",
+  "description": "Daily Ora in-app updater: version read, APK download and install intent",
+  "main": "index.js",
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  },
+  "peerDependencies": {
+    "@capacitor/core": "^9.0.0"
+  }
+}
