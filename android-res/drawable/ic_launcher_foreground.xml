@@ -1,14 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Daily Ora: dawn over the horizon. Amber sun, warm off-white line, ink navy ground. -->
+<!-- Daily Ora logo: thick off-white O ring (Ora / day cycle) on ink navy,
+     one amber dot top-right like the rising sun / current moment. No text. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#F4EFE6" android:strokeWidth="9"
+        android:fillColor="#00000000"
+        android:pathData="M54,30 m-24,0 a24,24 0 1,0 48,0 a24,24 0 1,0 -48,0"/>
     <path android:fillColor="#E8A33D"
-        android:pathData="M34,66 a20,20 0 0 1 40,0 z"/>
-    <path android:strokeColor="#F4EFE6" android:strokeWidth="5"
-        android:strokeLineCap="round"
-        android:pathData="M24,74 L84,74"/>
-    <path android:strokeColor="#E8A33D" android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:pathData="M54,30 L54,38 M36,38 L41,44 M72,38 L67,44"/>
+        android:pathData="M71,37 m-7.5,0 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0"/>
 </vector>
