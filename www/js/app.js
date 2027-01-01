@@ -642,3 +642,45 @@ window.addEventListener('resize', moveGlide);
 
 render();
 runSync(false);
+
+/* ---------- auto-update: check once per open, Update / Not now only ---------- */
+async function checkForUpdate() {
+  if (!navigator.onLine) return;
+  const plugin = window.Capacitor?.Plugins?.DailyOraUpdater;
+  if (!plugin) return;
+  try {
+    const [version, res] = await Promise.all([
+      plugin.getVersion(),
+      fetch('https://api.github.com/repos/AsifXdroid/daily-ora/releases/latest',
+        { headers: { Accept: 'application/vnd.github+json' } }),
+    ]);
+    if (!res.ok) return;
+    const release = await res.json();
+    const match = /^v0\.1\.(\d+)$/.exec(release.tag_name || '');
+    const asset = (release.assets || []).find((a) => a.name.endsWith('.apk'));
+    if (!match || !asset) return;
+    if (Number(match[1]) <= Number(version.versionCode)) return;
+    openSheet(`<h2>Update available</h2>
+      <p class="hint">Daily Ora ${esc(release.tag_name)} is ready.
+      Your tasks, habits and sync settings stay as they are.</p>
+      <div class="sheet-actions">
+        <button class="primary" id="updateNow">Update</button>
+        <button class="ghost" data-act="close-sheet">Not now</button>
+      </div>`);
+    $('#updateNow').addEventListener('click', async () => {
+      toast('Downloading update…');
+      try {
+        const result = await plugin.installApk({ url: asset.browser_download_url });
+        if (result?.needsPermission) {
+          toast('Allow installs for Daily Ora, then tap Update again.');
+        } else {
+          closeSheet();
+          toast('Follow the install pop-up to finish.');
+        }
+      } catch {
+        toast('Update download failed. Check connection and try again.');
+      }
+    });
+  } catch { /* offline or rate-limited: stay quiet, planner still works */ }
+}
+checkForUpdate();
