@@ -69,6 +69,48 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Install Daily Ora app icon (adaptive, dawn on ink navy)
+        run: |
+          RES=android/app/src/main/res
+          mkdir -p "$RES/mipmap-anydpi-v26" "$RES/drawable" "$RES/values"
+          cp android-res/mipmap-anydpi-v26/ic_launcher.xml "$RES/mipmap-anydpi-v26/"
+          cp android-res/mipmap-anydpi-v26/ic_launcher_round.xml "$RES/mipmap-anydpi-v26/"
+          cp android-res/drawable/ic_launcher_foreground.xml "$RES/drawable/"
+          cp android-res/values/ic_launcher_background.xml "$RES/values/"
+          ls "$RES/mipmap-anydpi-v26" "$RES/drawable"
+
+      - name: Stable signing if keystore secrets exist (never in repo/chat)
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KS_B64" ]; then
+            echo "No signing secrets set: debug-signed TEST build (labelled as such)."
+            exit 0
+          fi
+          echo "$KS_B64" | base64 -d > android/release.keystore
+          python3 - <<'PYEOF'
+          import pathlib
+          p = pathlib.Path("android/app/build.gradle")
+          t = p.read_text()
+          signing = """
+              signingConfigs {
+                  release {
+                      storeFile file("../release.keystore")
+                      storePassword System.getenv("KS_PASS")
+                      keyAlias System.getenv("KEY_ALIAS")
+                      keyPassword System.getenv("KEY_PASS")
+                  }
+              }
+          """
+          t = t.replace("    buildTypes {", signing + "    buildTypes {", 1)
+          t = t.replace("buildTypes {\n        release {", "buildTypes {\n        release {\n            signingConfig signingConfigs.release", 1)
+          p.write_text(t)
+          print("release signing configured from secrets")
+          PYEOF
+
       - name: Stamp version from run number (never reuse a tag)
         env:
           RUN_NUMBER: ${{ github.run_number }}
@@ -84,12 +126,17 @@ jobs:
           print(p.read_text())
           PY
 
-      - name: Build debug APK (with retries)
+      - name: Build APK (release when signing secrets exist, else debug)
         working-directory: android
+        env:
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           for i in 1 2 3; do
-            if ./gradlew assembleDebug --stacktrace; then
+            if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then TASK=assembleRelease; else TASK=assembleDebug; fi
+            if ./gradlew "$TASK" --stacktrace; then
               exit 0
             fi
             echo "gradle attempt $i failed, retrying..."
@@ -103,8 +150,8 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk \
-            "dist/daily-ora-v0.1.${RUN_NUMBER}-debug.apk"
+          APK=$(ls android/app/build/outputs/apk/release/*.apk android/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
+          cp "$APK" "dist/daily-ora-v0.1.${RUN_NUMBER}.apk"
           ls -la dist
 
       - name: Upload APK artifact
@@ -124,6 +171,11 @@ jobs:
             echo "Release $TAG already exists; refusing to overwrite."
             exit 1
           fi
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            NOTES="Stable-signed build of Daily Ora; updates install over previous stable-signed builds. Phone test is the final verdict. Sync needs a fine-grained token for the private mediator repo, entered in More -> Sync."
+          else
+            NOTES="Debug-signed TEST build of Daily Ora. Sideload to test; phone test is the final verdict. Sync needs a fine-grained token for the private mediator repo, entered in More -> Sync."
+          fi
           gh release create "$TAG" dist/*.apk \
-            --title "Daily Ora $TAG (test build)" \
-            --notes "Debug-signed TEST build of Daily Ora. Sideload to test; phone test is the final verdict. Sync needs a fine-grained token for the private mediator repo, entered in More -> Sync."
+            --title "Daily Ora $TAG" \
+            --notes "$NOTES"
