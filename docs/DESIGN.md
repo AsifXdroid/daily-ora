@@ -20,3 +20,12 @@
 - Signing: stable keystore via Actions secrets only
   (ANDROID_KEYSTORE_BASE64 / _PASSWORD, ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD).
   Without secrets, CI ships a debug-signed test build, labelled as such.
+
+## Logo (temporary)
+Temporary logo accepted 2027-01-02: bold off-white D on deep navy, small amber
+piece peeking behind the curve top-right. Not final; no more logo cycles
+until Asif asks. Source image stored base64 at
+android-res/logo-temporary.png.b64 (512px PNG) for the CI icon step to decode
+into mipmap densities. Navbar: exactly Today / Tasks / More in a compact
+floating pill on the left; amber plus separate on the right. Habits lives on
+Today and inside More. Today weekly strip expands into the full month.
