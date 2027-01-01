@@ -13,10 +13,28 @@ let data = seedSampleIfEmpty();
 let view = 'today';
 let calMonth = new Date();
 let calSelected = todayISO();
+let lastSync = null;
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
   .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const titleOf = (r) => r.title || r.name || 'Untitled';
+
+/* drawn icons: one stroke, clear gaps, no glyphs */
+const I = {
+  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  chev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
+  cal: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+  goal: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></svg>',
+  note: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9L19 7.5v13H6z"/><path d="M14.5 3.5v4.5H19M9 12h6M9 15.5h6"/></svg>',
+  sync: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4h-4"/></svg>',
+  sliders: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="18" cy="17" r="2.2"/></svg>',
+};
+
+/* glass: opt-in, default off, applies instantly, floating surfaces only */
+const GLASS_KEY = 'dailyora.glass';
+const glassOn = () => localStorage.getItem(GLASS_KEY) === '1';
+function applyGlass() { document.body.classList.toggle('glass', glassOn()); }
+applyGlass();
 
 let toastTimer;
 function toast(msg) {
@@ -24,13 +42,14 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3000);
 }
 
 function setBanner(status) {
+  lastSync = status;
   const el = $('#syncBanner');
-  if (!status || status.state === 'ok') { el.classList.add('hidden'); return; }
-  el.textContent = status.message;
+  if (!status || status.state === 'ok') { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.innerHTML = `<b>Couldn't check sync.</b> ${esc(status.message || '')}`;
   el.classList.remove('hidden');
 }
 
@@ -51,7 +70,7 @@ async function runSyncInner(manual = false) {
     const status = await syncNow();
     data = loadData();
     setBanner(status);
-    if (manual) toast(status.message);
+    if (manual) toast(status.state === 'ok' ? 'Synced.' : status.message);
     render();
   } finally {
     $('#syncBtn').classList.remove('spinning');
@@ -69,8 +88,23 @@ async function commitInner(next, msg) {
   const status = await push();
   data = loadData();
   setBanner(status.state === 'ok' ? null : status);
-  toast(msg || status.message);
+  toast(msg || (status.state === 'ok' ? 'Saved.' : status.message));
   render();
+}
+
+/* number roll: count up in under 300ms, no bounce */
+function rollNumbers() {
+  document.querySelectorAll('[data-roll]').forEach((el) => {
+    const target = Number(el.dataset.roll);
+    if (!Number.isFinite(target) || target === 0) { el.textContent = String(target || 0); return; }
+    const start = performance.now();
+    const step = (t) => {
+      const p = Math.min(1, (t - start) / 260);
+      el.textContent = String(Math.round(target * p));
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
 }
 
 /* ---------- row builders ---------- */
@@ -82,11 +116,11 @@ function taskRow(t) {
     : t.due_date === todayISO() ? 'today' : esc(t.due_date);
   const meta = [
     dueLabel,
-    t.priority === 'high' ? '<span class="prio-high">high</span>' : '',
+    t.priority === 'high' ? '<span class="prio">high</span>' : '',
   ].filter(Boolean).join(' · ');
   return `<div>
     <div class="row ${done ? 'done' : ''}" data-detail="${esc(t.id)}">
-      <button class="check" data-act="toggle-task" data-id="${esc(t.id)}" aria-label="Toggle task">${done ? '✓' : ''}</button>
+      <button class="check" data-act="toggle-task" data-id="${esc(t.id)}" aria-label="Toggle task">${I.check}</button>
       <div class="title">${esc(titleOf(t))}</div>
       ${meta ? `<div class="meta">${meta}</div>` : ''}
     </div>
@@ -104,14 +138,14 @@ function taskRow(t) {
 function habitRow(h) {
   return `<div class="row ${h.done ? 'done' : ''}">
     <div class="title" data-act="edit-habit" data-id="${esc(h.id)}">${esc(titleOf(h))}</div>
-    <button class="count-pill" data-act="bump-habit" data-id="${esc(h.id)}"
-      aria-label="Count ${esc(titleOf(h))}">${esc(h.count)} / ${esc(h.target)}${h.done ? ' ✓' : ''}</button>
+    <button class="count-btn" data-act="bump-habit" data-id="${esc(h.id)}"
+      aria-label="Count ${esc(titleOf(h))}"><span class="n">${esc(h.count)}</span> / ${esc(h.target)}</button>
   </div>`;
 }
 
 function scheduleRow(s) {
   return `<div class="row ${s.done ? 'done' : ''}">
-    <button class="check" data-act="toggle-sched" data-id="${esc(s.id)}" aria-label="Toggle schedule">${s.done ? '✓' : ''}</button>
+    <button class="check" data-act="toggle-sched" data-id="${esc(s.id)}" aria-label="Toggle schedule">${I.check}</button>
     <div class="time">${esc(s.time || '—')}</div>
     <div class="title" data-act="edit-sched" data-id="${esc(s.id)}">${esc(titleOf(s))}</div>
   </div>`;
@@ -133,14 +167,35 @@ function weekStrip() {
   return `<div class="week-strip">${cells}</div>`;
 }
 
+function whatsNext(snap) {
+  const sched = snap.schedule.find((s) => !s.done);
+  if (sched) return { kicker: 'Next up', title: titleOf(sched), when: sched.time ? `Today · ${sched.time}` : 'Today' };
+  const task = snap.tasks.find((t) => t.status !== 'done');
+  if (task) return { kicker: 'Next up', title: titleOf(task), when: task.priority === 'high' ? 'High priority' : 'Today' };
+  const habit = snap.habits.find((h) => !h.done);
+  if (habit) return { kicker: 'Next up', title: titleOf(habit), when: `${habit.count} of ${habit.target} today` };
+  return null;
+}
+
 function viewToday() {
   const snap = dailySnapshot(data);
   const doneCount = snap.tasks.filter((t) => t.status === 'done').length
     + snap.habits.filter((h) => h.done).length
     + snap.schedule.filter((s) => s.done).length;
   const total = snap.tasks.length + snap.habits.length + snap.schedule.length;
-  return `${weekStrip()}
-    <p class="progress-line">${total ? `<b>${doneCount} of ${total}</b> done today` : 'Nothing planned yet. Tap + to add.'}</p>
+  const next = whatsNext(snap);
+  const hero = next
+    ? `<div class="hero"><p class="kicker">${esc(next.kicker)}</p>
+       <p class="next">${esc(next.title)}</p><p class="when">${esc(next.when)}</p></div>`
+    : total
+      ? `<div class="hero"><p class="kicker">Today</p><p class="next">All done.</p>
+         <p class="when">Nothing left for today.</p></div>`
+      : `<div class="hero"><p class="kicker">Today</p><p class="next">Nothing planned yet.</p>
+         <p class="when">Tap + to add your first thing.</p></div>`;
+  const pct = total ? Math.round((doneCount / total) * 100) : 0;
+  return `${weekStrip()}${hero}
+    ${total ? `<p class="progress-line"><b data-roll="${doneCount}">0</b> of ${total} done today</p>
+      <div class="progress-bar"><i style="width:${pct}%"></i></div>` : ''}
     ${snap.schedule.length ? `<div class="section-label">Schedule</div>${snap.schedule.map(scheduleRow).join('')}` : ''}
     <div class="section-label">Tasks</div>
     ${snap.tasks.length ? snap.tasks.map(taskRow).join('') : '<p class="empty">No tasks for today.</p>'}
@@ -154,7 +209,7 @@ function viewTasks() {
     || String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))
     || (a.position ?? 0) - (b.position ?? 0));
   return tasks.length ? tasks.map(taskRow).join('')
-    : '<p class="empty">No tasks yet. Tap + to add one.</p>';
+    : '<p class="empty">No tasks yet.<br>Tap + to add one.</p>';
 }
 
 function viewHabits() {
@@ -166,16 +221,36 @@ function viewHabits() {
     <div class="section-label">Today</div>
     ${snap.habits.length ? snap.habits.map(habitRow).join('') : '<p class="empty">No habits scheduled today.</p>'}
     ${rest.length ? `<div class="section-label">Other days</div>${rest.map((h) =>
-      `<div class="row"><div class="title">${esc(titleOf(h))}</div><div class="meta">target ${esc(h.target_per_day ?? 1)}/day</div></div>`).join('')}` : ''}`;
+      `<div class="row"><div class="title">${esc(titleOf(h))}</div><div class="meta">${esc(h.target_per_day ?? 1)} a day</div></div>`).join('')}` : ''}`;
+}
+
+function menuItem(act, viewName, icon, label, val) {
+  return `<button class="menu-item" data-act="${act}" data-view="${viewName}">
+    <span class="mi">${icon}</span><span class="grow">${label}</span>
+    <span class="val">${esc(val)}${I.chev}</span></button>`;
 }
 
 function viewMore() {
   const goals = recordsOf(data, 'goals').length;
   const notes = recordsOf(data, 'notebook_pages').length;
   return `
-    <button class="menu-item" data-act="go" data-view="goals">Goals <span>${goals} ›</span></button>
-    <button class="menu-item" data-act="go" data-view="notebook">Notebook <span>${notes} ›</span></button>
-    <button class="menu-item" data-act="go" data-view="sync">Sync <span>${getToken() ? 'token saved' : 'not set up'} ›</span></button>`;
+    ${menuItem('go', 'calendar', I.cal, 'Calendar', '')}
+    ${menuItem('go', 'goals', I.goal, 'Goals', goals ? String(goals) : '')}
+    ${menuItem('go', 'notebook', I.note, 'Notebook', notes ? String(notes) : '')}
+    ${menuItem('go', 'sync', I.sync, 'Sync', getToken() ? 'On' : 'Not set up')}
+    ${menuItem('go', 'settings', I.sliders, 'Settings', glassOn() ? 'Glass on' : '')}`;
+}
+
+function viewSettings() {
+  return `
+    <div class="menu-item" style="cursor:default">
+      <span class="grow">Glass effect
+        <div class="note-preview">Floating bar and buttons only</div></span>
+      <button class="toggle" role="switch" aria-checked="${glassOn()}"
+        data-act="toggle-glass" aria-label="Glass effect"></button>
+    </div>
+    <p class="hint">Off is flat and calm. On adds a soft blur behind the
+    floating bar, add button and messages. Nothing else changes.</p>`;
 }
 
 function viewCalendar() {
@@ -199,15 +274,16 @@ function viewCalendar() {
   const dayTasks = recordsOf(data, 'tasks').filter((t) => t.due_date === calSelected);
   return `
     <div class="cal-head">
-      <button class="icon-btn" data-act="cal-prev" aria-label="Previous month">‹</button>
+      <button class="icon-btn" data-act="cal-prev" aria-label="Previous month">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       <h3>${first.toLocaleString('en', { month: 'long', year: 'numeric' })}</h3>
-      <button class="icon-btn" data-act="cal-next" aria-label="Next month">›</button>
-    </div>
-    <div class="cal-tools">
-      <button class="ghost" data-act="cal-today">Today</button>
-      <button class="ghost" data-act="add-sched-day">+ Add for this day</button>
+      <button class="icon-btn" data-act="cal-next" aria-label="Next month">${I.chev}</button>
     </div>
     <div class="cal-grid">${cells}</div>
+    <div class="cal-tools">
+      <button class="ghost" data-act="cal-today">Today</button>
+      <button class="ghost" data-act="add-sched-day">Add for this day</button>
+    </div>
     <div class="section-label">${esc(new Date(`${calSelected}T12:00:00`).toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' }))}</div>
     ${snap.schedule.length ? snap.schedule.map(scheduleRow).join('') : ''}
     ${dayTasks.length ? dayTasks.map(taskRow).join('') : ''}
@@ -218,16 +294,17 @@ function viewGoals() {
   const steps = recordsOf(data, 'goal_steps');
   const goals = recordsOf(data, 'goals')
     .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  if (!goals.length) return '<p class="empty">No goals yet. Tap + to add one.</p>';
+  if (!goals.length) return '<p class="empty">No goals yet.<br>Tap + to add one.</p>';
   return goals.map((g) => {
     const mine = steps.filter((s) => s.goal_id === g.id);
     const done = mine.filter((s) => s.done || s.done_at).length;
-    return `<div class="section-label">${esc(titleOf(g))}${mine.length ? ` · ${done}/${mine.length}` : ''}</div>
+    return `<div class="goal-head"><h3>${esc(titleOf(g))}</h3>
+      ${mine.length ? `<span class="meta">${done} / ${mine.length}</span>` : ''}</div>
       ${mine.length ? mine.map((s) => `<div class="row ${s.done || s.done_at ? 'done' : ''}">
-        <button class="check" data-act="toggle-step" data-id="${esc(s.id)}" aria-label="Toggle step">${s.done || s.done_at ? '✓' : ''}</button>
+        <button class="check" data-act="toggle-step" data-id="${esc(s.id)}" aria-label="Toggle step">${I.check}</button>
         <div class="title">${esc(titleOf(s))}</div></div>`).join('')
-        : '<p class="empty">No steps.</p>'}
-      <button class="ghost add-step" data-act="add-step" data-id="${esc(g.id)}">+ Step</button>`;
+        : '<p class="empty">No steps yet.</p>'}
+      <button class="ghost add-step" data-act="add-step" data-id="${esc(g.id)}">Add step</button>`;
   }).join('');
 }
 
@@ -241,7 +318,7 @@ function noteText(page) {
 function viewNotebook() {
   const pages = recordsOf(data, 'notebook_pages')
     .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-  if (!pages.length) return '<p class="empty">No notebook pages yet. Tap + to write one.</p>';
+  if (!pages.length) return '<p class="empty">No pages yet.<br>Tap + to write one.</p>';
   return pages.map((p) => `<div class="row" data-act="open-note" data-id="${esc(p.id)}">
     <div class="title">${esc(titleOf(p))}<div class="note-preview">${esc(noteText(p).slice(0, 90))}</div></div>
     <div class="meta">${esc(String(p.updated_at || '').slice(0, 10))}</div></div>`).join('');
@@ -249,15 +326,18 @@ function viewNotebook() {
 
 function viewSync() {
   const has = !!getToken();
+  const state = !has
+    ? 'Not set up. This phone cannot check for updates yet — your planner still works here, offline.'
+    : lastSync && lastSync.state !== 'ok'
+      ? `Couldn't check. ${lastSync.message || ''}`
+      : 'On. This phone pulls on open and sends your ticks and counts back.';
   return `
-    <p class="hint">Your planner syncs through one private file —
-    <b>${MEDIATOR.path}</b> in <b>${MEDIATOR.owner}/${MEDIATOR.repo}</b>.
-    This phone pulls it on open and sends your ticks and counts back.</p>
-    <p class="hint">${has ? 'A token is saved on this phone.' : 'No token saved yet, so this phone cannot check for updates. Your planner still works offline here.'}</p>
+    <p class="hint"><b>${esc(state)}</b></p>
+    <p class="hint">One private file: <b>${MEDIATOR.path}</b> in
+    <b>${MEDIATOR.owner}/${MEDIATOR.repo}</b>.</p>
     <div class="section-label">Token</div>
-    <p class="hint">Create a fine-grained GitHub token with access to only the
-    <b>${MEDIATOR.repo}</b> repository, Contents: read and write. Paste it here.
-    It stays on this phone only — never in the app code or any repo.</p>
+    <p class="hint">Fine-grained GitHub token, only the <b>${MEDIATOR.repo}</b>
+    repository, Contents read and write. It stays on this phone only.</p>
     <form id="tokenForm">
       <input id="tokenInput" type="password" autocomplete="off"
         placeholder="${has ? 'Paste a new token to replace' : 'github_pat_…'}">
@@ -273,30 +353,48 @@ const VIEWS = {
   habits: ['Habits', viewHabits], more: ['More', viewMore],
   calendar: ['Calendar', viewCalendar], goals: ['Goals', viewGoals],
   notebook: ['Notebook', viewNotebook], sync: ['Sync', viewSync],
+  settings: ['Settings', viewSettings],
 };
+const PILL_VIEWS = ['today', 'tasks', 'habits', 'more'];
 
-function render() {
+function moveGlide() {
+  const active = document.querySelector('#pill button.active');
+  const glide = $('#pillGlide');
+  if (!active || !glide) return;
+  glide.style.width = `${active.offsetWidth}px`;
+  glide.style.transform = `translateX(${active.offsetLeft}px)`;
+}
+
+function render(animate = false) {
   const [title, fn] = VIEWS[view];
   $('#viewTitle').textContent = title;
   const subs = {
     today: new Date().toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' }),
     tasks: `${recordsOf(data, 'tasks').filter((t) => t.status !== 'done').length} open`,
-    habits: 'Tap a name to edit · tap count to add',
-    calendar: 'Tap a day · + adds to that day',
-    more: 'Goals · Notebook · Sync',
+    habits: 'Tap count to add one',
+    calendar: 'Tap a day to open it',
+    more: '',
+    settings: '',
   };
   $('#viewSub').textContent = subs[view] || '';
-  $('#backBtn').classList.toggle('hidden',
-    ['today', 'tasks', 'calendar', 'habits', 'more'].includes(view));
+  $('#backBtn').classList.toggle('hidden', PILL_VIEWS.includes(view));
   $('#syncBtn').classList.toggle('needs-setup', !getToken());
   document.querySelectorAll('#pill button').forEach((b) => {
     const active = b.dataset.view === view
-      || (b.dataset.view === 'more' && ['goals', 'notebook', 'sync'].includes(view));
+      || (b.dataset.view === 'more' && !PILL_VIEWS.includes(view));
     b.classList.toggle('active', active);
     if (active) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
-  $('#view').innerHTML = fn();
+  const main = $('#view');
+  main.innerHTML = fn();
+  if (animate) {
+    main.classList.remove('view-in');
+    void main.offsetWidth;
+    main.classList.add('view-in');
+  }
+  rollNumbers();
+  requestAnimationFrame(moveGlide);
   const form = $('#tokenForm');
   if (form) {
     form.addEventListener('submit', async (e) => {
@@ -310,21 +408,38 @@ function render() {
   }
 }
 
+function go(next) { view = next; render(true); window.scrollTo(0, 0); }
+
 /* ---------- sheets ---------- */
 
 function openSheet(html) {
   $('#sheet').innerHTML = html;
   $('#sheetWrap').classList.remove('hidden');
+  document.body.classList.add('sheet-open');
+  const first = $('#sheet input, #sheet textarea');
+  if (first) setTimeout(() => first.focus(), 280);
 }
-function closeSheet() { $('#sheetWrap').classList.add('hidden'); }
+function closeSheet() {
+  $('#sheetWrap').classList.add('hidden');
+  document.body.classList.remove('sheet-open');
+}
 
 function addSheet() {
+  const item = (act, icon, label) =>
+    `<button class="menu-item" data-act="${act}"><span class="mi">${icon}</span>
+     <span class="grow">${label}</span><span class="val">${I.chev}</span></button>`;
   openSheet(`<h2>Add</h2>
-    <button class="menu-item" data-act="add-task">Task <span>›</span></button>
-    <button class="menu-item" data-act="add-habit">Habit <span>›</span></button>
-    <button class="menu-item" data-act="add-sched">Schedule item <span>›</span></button>
-    <button class="menu-item" data-act="add-note">Notebook page <span>›</span></button>
-    <button class="menu-item" data-act="add-goal">Goal <span>›</span></button>`);
+    ${item('add-task', I.check, 'Task')}
+    ${item('add-habit', I.goal, 'Habit')}
+    ${item('add-sched', I.cal, 'Schedule item')}
+    ${item('add-note', I.note, 'Notebook page')}
+    ${item('add-goal', I.goal, 'Goal')}`);
+}
+
+function sheetActions(saveLabel, extra = '') {
+  return `<div class="sheet-actions">
+    <button class="primary" type="submit">${saveLabel}</button>${extra}
+    <button class="ghost" type="button" data-act="close-sheet">Cancel</button></div>`;
 }
 
 function taskSheet(task = null) {
@@ -341,10 +456,7 @@ function taskSheet(task = null) {
         ${['none', 'low', 'medium', 'high'].map((p) =>
           `<option value="${p}" ${task?.priority === p ? 'selected' : ''}>${p}</option>`).join('')}
       </select>
-      <div class="sheet-actions">
-        <button class="primary" type="submit">${task ? 'Save' : 'Add task'}</button>
-        <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
-      </div>
+      ${sheetActions(task ? 'Save' : 'Add task')}
     </form>`);
   $('#taskForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -367,11 +479,8 @@ function habitSheet(habit = null) {
       <input id="fTitle" required maxlength="120" value="${esc(habit ? titleOf(habit) : '')}" placeholder="e.g. Read 10 pages">
       <label>Times per day</label>
       <input id="fTarget" type="number" min="1" max="99" value="${esc(habit?.target_per_day ?? 1)}">
-      <div class="sheet-actions">
-        <button class="primary" type="submit">${habit ? 'Save' : 'Add habit'}</button>
-        ${habit ? '<button class="ghost danger" type="button" data-act="delete-habit">Delete</button>' : ''}
-        <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
-      </div>
+      ${sheetActions(habit ? 'Save' : 'Add habit',
+        habit ? '<button class="ghost danger" type="button" data-act="delete-habit">Delete</button>' : '')}
     </form>`);
   $('#habitForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -399,11 +508,8 @@ function schedSheet(item = null, date = null) {
       <input id="fDate" type="date" value="${esc(item?.date || date || todayISO())}">
       <label>Time</label>
       <input id="fTime" type="time" value="${esc(item?.time || '')}">
-      <div class="sheet-actions">
-        <button class="primary" type="submit">${item ? 'Save' : 'Add'}</button>
-        ${item ? '<button class="ghost danger" type="button" data-act="delete-sched">Delete</button>' : ''}
-        <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
-      </div>
+      ${sheetActions(item ? 'Save' : 'Add',
+        item ? '<button class="ghost danger" type="button" data-act="delete-sched">Delete</button>' : '')}
     </form>`);
   $('#schedForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -426,10 +532,7 @@ function goalSheet(goalId = null) {
     <form id="goalForm">
       <label>Title</label>
       <input id="fTitle" required maxlength="200" placeholder="${goalId ? 'e.g. Finish chapter 1' : 'e.g. Learn CT positioning'}">
-      <div class="sheet-actions">
-        <button class="primary" type="submit">Add</button>
-        <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
-      </div>
+      ${sheetActions('Add')}
     </form>`);
   $('#goalForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -448,11 +551,8 @@ function noteSheet(page = null) {
       <input id="fTitle" required maxlength="200" value="${esc(page?.title || '')}">
       <label>Text</label>
       <textarea id="fText">${esc(page ? noteText(page) : '')}</textarea>
-      <div class="sheet-actions">
-        <button class="primary" type="submit">Save</button>
-        ${page ? '<button class="ghost danger" type="button" data-act="delete-note">Delete</button>' : ''}
-        <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
-      </div>
+      ${sheetActions('Save',
+        page ? '<button class="ghost danger" type="button" data-act="delete-note">Delete</button>' : '')}
     </form>`);
   const delNote = document.querySelector('[data-act="delete-note"]');
   if (delNote) delNote.addEventListener('click', async () => {
@@ -477,12 +577,17 @@ document.addEventListener('click', async (e) => {
   if (el) {
     const { act, id } = el.dataset;
     if (act === 'toggle-task') { e.stopPropagation(); await commit(toggleTask(data, find('tasks', id))); return; }
-    if (act === 'bump-habit') { await commit(bumpHabit(data, find('habits', id))); return; }
+    if (act === 'bump-habit') {
+      el.classList.add('pop');
+      await commit(bumpHabit(data, find('habits', id)));
+      document.querySelector(`[data-act="bump-habit"][data-id="${CSS.escape(id)}"]`)?.classList.add('pop');
+      return;
+    }
     if (act === 'toggle-sched') { await commit(toggleSchedule(data, find('schedule_items', id), view === 'calendar' ? calSelected : todayISO())); return; }
     if (act === 'toggle-step') { await commit(toggleGoalStep(data, find('goal_steps', id))); return; }
     if (act === 'edit-task') { taskSheet(find('tasks', id)); return; }
     if (act === 'delete-task') { await commit(deleteTask(data, find('tasks', id)), 'Task deleted.'); return; }
-    if (act === 'go') { view = el.dataset.view; render(); return; }
+    if (act === 'go') { go(el.dataset.view); return; }
     if (act === 'cal-day') { calSelected = el.dataset.date; render(); return; }
     if (act === 'cal-prev') { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); render(); return; }
     if (act === 'cal-next') { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); render(); return; }
@@ -493,7 +598,7 @@ document.addEventListener('click', async (e) => {
     if (act === 'go-day') {
       calSelected = el.dataset.date;
       calMonth = new Date(`${calSelected}T12:00:00`);
-      view = 'calendar'; render(); return;
+      go('calendar'); return;
     }
     if (act === 'cal-today') {
       calSelected = todayISO(); calMonth = new Date(); render(); return;
@@ -505,14 +610,22 @@ document.addEventListener('click', async (e) => {
     if (act === 'add-sched') { schedSheet(); return; }
     if (act === 'add-note') { noteSheet(); return; }
     if (act === 'close-sheet') { closeSheet(); return; }
-    if (act === 'clear-token') { setToken(''); toast('Token removed from this phone.'); render(); return; }
+    if (act === 'clear-token') { setToken(''); setBanner(null); toast('Token removed from this phone.'); render(); return; }
+    if (act === 'toggle-glass') {
+      const next = !glassOn();
+      localStorage.setItem(GLASS_KEY, next ? '1' : '0');
+      applyGlass();
+      el.setAttribute('aria-checked', String(next));
+      toast(next ? 'Glass on.' : 'Glass off.');
+      return;
+    }
   }
   const row = e.target.closest('[data-detail]');
   if (row) document.getElementById(`detail-${row.dataset.detail}`)?.classList.toggle('open');
 });
 
 document.querySelectorAll('#pill button').forEach((b) =>
-  b.addEventListener('click', () => { view = b.dataset.view; render(); }));
+  b.addEventListener('click', () => go(b.dataset.view)));
 $('#addBtn').addEventListener('click', () => {
   if (view === 'tasks') taskSheet();
   else if (view === 'habits') habitSheet();
@@ -522,9 +635,10 @@ $('#addBtn').addEventListener('click', () => {
   else addSheet();
 });
 $('#sheetBackdrop').addEventListener('click', closeSheet);
-$('#backBtn').addEventListener('click', () => { view = 'more'; render(); });
+$('#backBtn').addEventListener('click', () => go('more'));
 $('#syncBtn').addEventListener('click', () => runSync(true));
 window.addEventListener('online', () => runSync(false));
+window.addEventListener('resize', moveGlide);
 
 render();
 runSync(false);
