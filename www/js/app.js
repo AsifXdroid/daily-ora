@@ -14,6 +14,7 @@ let view = 'today';
 let calMonth = new Date();
 let calSelected = todayISO();
 let lastSync = null;
+let calExpanded = false;
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
   .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -164,7 +165,37 @@ function weekStrip() {
       data-act="go-day" data-date="${iso}" aria-label="Open ${iso}">
       <span>${'SMTWTFS'[i]}</span><b>${d.getDate()}</b></button>`;
   }
-  return `<div class="week-strip">${cells}</div>`;
+  return `<div class="week-strip">${cells}</div>
+    <button class="cal-expand" data-act="toggle-cal" aria-expanded="${calExpanded}">
+      <span>${calExpanded ? 'Collapse calendar' : 'Expand calendar'}</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    ${calExpanded ? `<div class="cal-month">${monthGrid()}</div>` : ''}`;
+}
+
+function monthGrid() {
+  const y = calMonth.getFullYear();
+  const m = calMonth.getMonth();
+  const first = new Date(y, m, 1);
+  const daysInMonth = new Date(y, m + 1, 0).getDate();
+  const marked = new Set([
+    ...recordsOf(data, 'schedule_items').map((s) => s.date),
+    ...recordsOf(data, 'tasks').map((t) => t.due_date),
+  ]);
+  const iso = (d) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  let cells = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => `<div class="dow">${d}</div>`).join('');
+  cells += '<div></div>'.repeat(first.getDay());
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const date = iso(d);
+    cells += `<button class="cal-day ${date === todayISO() ? 'today' : ''} ${date === calSelected ? 'selected' : ''}"
+      data-act="cal-day" data-date="${date}">${d}${marked.has(date) ? '<span class="dot"></span>' : ''}</button>`;
+  }
+  return `<div class="cal-head">
+      <button class="icon-btn" data-act="cal-prev" aria-label="Previous month">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h3>${first.toLocaleString('en', { month: 'long', year: 'numeric' })}</h3>
+      <button class="icon-btn" data-act="cal-next" aria-label="Next month">${I.chev}</button>
+    </div><div class="cal-grid">${cells}</div>`;
 }
 
 function whatsNext(snap) {
@@ -235,6 +266,7 @@ function viewMore() {
   const notes = recordsOf(data, 'notebook_pages').length;
   return `
     ${menuItem('go', 'calendar', I.cal, 'Calendar', '')}
+    ${menuItem('go', 'habits', I.goal, 'Habits', '')}
     ${menuItem('go', 'goals', I.goal, 'Goals', goals ? String(goals) : '')}
     ${menuItem('go', 'notebook', I.note, 'Notebook', notes ? String(notes) : '')}
     ${menuItem('go', 'sync', I.sync, 'Sync', getToken() ? 'On' : 'Not set up')}
@@ -355,7 +387,7 @@ const VIEWS = {
   notebook: ['Notebook', viewNotebook], sync: ['Sync', viewSync],
   settings: ['Settings', viewSettings],
 };
-const PILL_VIEWS = ['today', 'tasks', 'habits', 'more'];
+const PILL_VIEWS = ['today', 'tasks', 'more'];
 
 function moveGlide() {
   const active = document.querySelector('#pill button.active');
@@ -377,6 +409,7 @@ function render(animate = false) {
     settings: '',
   };
   $('#viewSub').textContent = subs[view] || '';
+  $('#viewSub').classList.toggle('tappable', view === 'today');
   $('#backBtn').classList.toggle('hidden', PILL_VIEWS.includes(view));
   $('#syncBtn').classList.toggle('needs-setup', !getToken());
   document.querySelectorAll('#pill button').forEach((b) => {
@@ -588,6 +621,7 @@ document.addEventListener('click', async (e) => {
     if (act === 'edit-task') { taskSheet(find('tasks', id)); return; }
     if (act === 'delete-task') { await commit(deleteTask(data, find('tasks', id)), 'Task deleted.'); return; }
     if (act === 'go') { go(el.dataset.view); return; }
+    if (act === 'toggle-cal') { calExpanded = !calExpanded; render(); return; }
     if (act === 'cal-day') { calSelected = el.dataset.date; render(); return; }
     if (act === 'cal-prev') { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); render(); return; }
     if (act === 'cal-next') { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); render(); return; }
@@ -637,6 +671,9 @@ $('#addBtn').addEventListener('click', () => {
 $('#sheetBackdrop').addEventListener('click', closeSheet);
 $('#backBtn').addEventListener('click', () => go('more'));
 $('#syncBtn').addEventListener('click', () => runSync(true));
+$('#viewSub').addEventListener('click', () => {
+  if (view === 'today') { calExpanded = !calExpanded; render(); }
+});
 window.addEventListener('online', () => runSync(false));
 window.addEventListener('resize', moveGlide);
 
