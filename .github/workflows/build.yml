@@ -1,0 +1,129 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node 24 (Capacitor 9 requirement)
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Set up Java 21 (Capacitor 9 Android)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Android platform 37 (with retries)
+        run: |
+          for i in 1 2 3; do
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            if sdkmanager "platforms;android-37.0" "build-tools;37.0.0"; then
+              exit 0
+            fi
+            echo "sdkmanager attempt $i failed, retrying..."
+            sleep 10
+          done
+          echo "sdkmanager failed after 3 attempts"
+          exit 1
+
+      - name: Install npm dependencies (exact pins, with retries)
+        run: |
+          for i in 1 2 3; do
+            if npm install --no-audit --no-fund; then
+              exit 0
+            fi
+            echo "npm install attempt $i failed, retrying..."
+            sleep 10
+          done
+          echo "npm install failed after 3 attempts"
+          exit 1
+
+      - name: Run merge-logic tests
+        run: node --test tests/*.test.mjs
+
+      - name: Generate Android project if absent, then sync
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Stamp version from run number (never reuse a tag)
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+          run = os.environ["RUN_NUMBER"]
+          p = pathlib.Path("android/app/build.gradle")
+          text = p.read_text()
+          text = re.sub(r"versionCode\s+\d+", f"versionCode {run}", text)
+          text = re.sub(r'versionName\s+"[^"]*"', f'versionName "0.1.{run}"', text)
+          p.write_text(text)
+          print(p.read_text())
+          PY
+
+      - name: Build debug APK (with retries)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          for i in 1 2 3; do
+            if ./gradlew assembleDebug --stacktrace; then
+              exit 0
+            fi
+            echo "gradle attempt $i failed, retrying..."
+            sleep 15
+          done
+          echo "gradle failed after 3 attempts"
+          exit 1
+
+      - name: Rename APK
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk \
+            "dist/daily-ora-v0.1.${RUN_NUMBER}-debug.apk"
+          ls -la dist
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: daily-ora-debug-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (new tag every run, never overwritten)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          TAG="v0.1.${RUN_NUMBER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create "$TAG" dist/*.apk \
+            --title "Daily Ora $TAG (test build)" \
+            --notes "Debug-signed TEST build of Daily Ora. Sideload to test; phone test is the final verdict. Sync needs a fine-grained token for the private mediator repo, entered in More -> Sync."
