@@ -65,8 +65,9 @@ button.danger{color:var(--danger)}
   bottom:calc(16px + env(safe-area-inset-bottom));z-index:40;
   display:flex;gap:2px;padding:5px;border-radius:999px;
   background:var(--glass);backdrop-filter:blur(16px);border:1px solid var(--line)}
-#pill button{border:0;background:none;color:var(--dim);font-size:14px;
-  padding:9px 16px;border-radius:999px;cursor:pointer}
+#pill{max-width:calc(100vw - 16px)}
+#pill button{border:0;background:none;color:var(--dim);font-size:13px;
+  padding:9px 11px;white-space:nowrap;border-radius:999px;cursor:pointer}
 #pill button.active{background:#fff;color:#000;font-weight:600}
 #addBtn{position:fixed;right:18px;z-index:40;
   bottom:calc(84px + env(safe-area-inset-bottom));
@@ -105,3 +106,17 @@ button.danger{color:var(--danger)}
 .cal-day.selected .dot{background:#000}
 .cal-head{display:flex;align-items:center;justify-content:space-between}
 .cal-head h3{margin:0;font-size:17px}
+
+.week-strip{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:8px 0 14px}
+.week-day{border:1px solid var(--line);border-radius:14px;background:none;color:var(--dim);
+  padding:8px 0;cursor:pointer;display:flex;flex-direction:column;gap:2px;align-items:center}
+.week-day span{font-size:11px}.week-day b{color:var(--text);font-size:15px}
+.week-day.today{background:#fff}.week-day.today span,.week-day.today b{color:#000}
+.cal-tools{display:flex;gap:8px;margin:10px 0 2px}
+.note-preview{color:var(--dim);font-size:13px;margin-top:3px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+#sheet textarea.short{min-height:64px}
+.add-step{margin:8px 0 4px}
+#syncBtn{position:relative}
+#syncBtn.needs-setup::after{content:"";position:absolute;top:8px;right:8px;
+  width:8px;height:8px;border-radius:50%;background:#fff}
