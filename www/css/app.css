@@ -119,10 +119,10 @@ button.ghost{background:none;color:var(--text);border:1px solid var(--line);
 button.danger{color:var(--danger);border-color:#4a2f33}
 
 /* floating pill: glide, flat by default, glass only if opted in */
-#pill{position:fixed;left:50%;transform:translateX(-50%);
+#pill{position:fixed;left:18px;transform:none;
   bottom:calc(18px + env(safe-area-inset-bottom));z-index:40;
   display:flex;padding:5px;border-radius:999px;background:var(--panel);
-  border:1px solid var(--line);max-width:calc(100vw - 110px)}
+  border:1px solid var(--line);max-width:calc(100vw - 110px);box-shadow:0 10px 28px rgba(0,0,0,.35)}
 body.glass #pill{background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
 #pillGlide{position:absolute;top:5px;bottom:5px;left:0;width:0;border-radius:999px;
   background:var(--text);transition:transform 260ms var(--ease),width 260ms var(--ease)}
@@ -215,3 +215,13 @@ body.glass #pill{background:var(--glass);backdrop-filter:blur(18px);-webkit-back
 @media (prefers-reduced-motion:reduce){
   *{animation-duration:1ms!important;transition-duration:1ms!important}
 }
+
+/* calendar: weekly strip expands into month, same element, calm */
+.cal-expand{display:flex;align-items:center;justify-content:space-between;width:100%;
+  background:none;border:0;color:var(--dim);font-size:14px;font-weight:550;
+  padding:8px 2px 0;cursor:pointer}
+.cal-expand svg{width:20px;height:20px;transition:transform var(--dur) var(--ease)}
+.cal-expand[aria-expanded="true"] svg{transform:rotate(180deg)}
+.cal-month{overflow:hidden;animation:calGrow 280ms var(--ease);transform-origin:top center}
+@keyframes calGrow{from{opacity:0;transform:scaleY(.92) translateY(-6px)}to{opacity:1;transform:none}}
+#viewSub.tappable{cursor:pointer}
