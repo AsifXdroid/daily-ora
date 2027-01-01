@@ -1,0 +1,430 @@
+import {
+  loadData, saveData, seedSampleIfEmpty, todayISO, recordsOf,
+  dailySnapshot, addTask, editTask, toggleTask, deleteTask,
+  addHabit, bumpHabit, addSchedule, toggleSchedule, toggleGoalStep,
+  saveNote, getToken, setToken,
+} from './store.js';
+import { syncNow, push, MEDIATOR } from './sync.js';
+
+const $ = (s) => document.querySelector(s);
+let data = seedSampleIfEmpty();
+let view = 'today';
+let calMonth = new Date();
+let calSelected = todayISO();
+
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const titleOf = (r) => r.title || r.name || 'Untitled';
+
+let toastTimer;
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function setBanner(status) {
+  const el = $('#syncBanner');
+  if (!status || status.state === 'ok') { el.classList.add('hidden'); return; }
+  el.textContent = status.message;
+  el.classList.remove('hidden');
+}
+
+let queue = Promise.resolve();
+function serialized(fn) {
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => {});
+  return run;
+}
+
+function runSync(manual = false) {
+  return serialized(() => runSyncInner(manual));
+}
+
+async function runSyncInner(manual = false) {
+  $('#syncBtn').classList.add('spinning');
+  try {
+    const status = await syncNow();
+    data = loadData();
+    setBanner(status);
+    if (manual) toast(status.message);
+    render();
+  } finally {
+    $('#syncBtn').classList.remove('spinning');
+  }
+}
+
+function commit(next, msg) {
+  return serialized(() => commitInner(next, msg));
+}
+
+async function commitInner(next, msg) {
+  data = next;
+  saveData(data);
+  render();
+  const status = await push();
+  data = loadData();
+  setBanner(status.state === 'ok' ? null : status);
+  toast(msg || status.message);
+  render();
+}
+
+/* ---------- row builders ---------- */
+
+function taskRow(t) {
+  const done = t.status === 'done';
+  const meta = [
+    t.due_date && t.due_date < todayISO() && !done ? `overdue · ${esc(t.due_date)}` : '',
+    t.priority === 'high' ? '<span class="prio-high">high</span>' : '',
+  ].filter(Boolean).join(' ');
+  return `<div>
+    <div class="row ${done ? 'done' : ''}" data-detail="${esc(t.id)}">
+      <button class="check" data-act="toggle-task" data-id="${esc(t.id)}" aria-label="Toggle task">${done ? '✓' : ''}</button>
+      <div class="title">${esc(titleOf(t))}</div>
+      ${meta ? `<div class="meta">${meta}</div>` : ''}
+    </div>
+    <div class="detail" id="detail-${esc(t.id)}">
+      ${t.notes ? `<div>${esc(t.notes)}</div>` : ''}
+      <div>${t.due_date ? `Due ${esc(t.due_date)}` : 'No due date'} · priority ${esc(t.priority || 'none')}</div>
+      <div class="actions">
+        <button class="ghost" data-act="edit-task" data-id="${esc(t.id)}">Edit</button>
+        <button class="ghost danger" data-act="delete-task" data-id="${esc(t.id)}">Delete</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function habitRow(h) {
+  return `<div class="row ${h.done ? 'done' : ''}">
+    <div class="title">${esc(titleOf(h))}</div>
+    <button class="count-pill" data-act="bump-habit" data-id="${esc(h.id)}"
+      aria-label="Count ${esc(titleOf(h))}">${esc(h.count)} / ${esc(h.target)}${h.done ? ' ✓' : ''}</button>
+  </div>`;
+}
+
+function scheduleRow(s) {
+  return `<div class="row ${s.done ? 'done' : ''}">
+    <button class="check" data-act="toggle-sched" data-id="${esc(s.id)}" aria-label="Toggle schedule">${s.done ? '✓' : ''}</button>
+    <div class="time">${esc(s.time || '—')}</div>
+    <div class="title">${esc(titleOf(s))}</div>
+  </div>`;
+}
+
+/* ---------- views ---------- */
+
+function viewToday() {
+  const snap = dailySnapshot(data);
+  const doneCount = snap.tasks.filter((t) => t.status === 'done').length
+    + snap.habits.filter((h) => h.done).length
+    + snap.schedule.filter((s) => s.done).length;
+  const total = snap.tasks.length + snap.habits.length + snap.schedule.length;
+  return `
+    <p class="progress-line">${total ? `<b>${doneCount} of ${total}</b> done today` : 'Nothing planned yet. Tap + to add.'}</p>
+    ${snap.schedule.length ? `<div class="section-label">Schedule</div>${snap.schedule.map(scheduleRow).join('')}` : ''}
+    <div class="section-label">Tasks</div>
+    ${snap.tasks.length ? snap.tasks.map(taskRow).join('') : '<p class="empty">No tasks for today.</p>'}
+    <div class="section-label">Habits</div>
+    ${snap.habits.length ? snap.habits.map(habitRow).join('') : '<p class="empty">No habits today.</p>'}`;
+}
+
+function viewTasks() {
+  const tasks = recordsOf(data, 'tasks').sort((a, b) =>
+    ((a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0))
+    || String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))
+    || (a.position ?? 0) - (b.position ?? 0));
+  return tasks.length ? tasks.map(taskRow).join('')
+    : '<p class="empty">No tasks yet. Tap + to add one.</p>';
+}
+
+function viewHabits() {
+  const snap = dailySnapshot(data);
+  const all = recordsOf(data, 'habits').filter((h) => !h.archived);
+  const todayIds = new Set(snap.habits.map((h) => h.id));
+  const rest = all.filter((h) => !todayIds.has(h.id));
+  return `
+    <div class="section-label">Today</div>
+    ${snap.habits.length ? snap.habits.map(habitRow).join('') : '<p class="empty">No habits scheduled today.</p>'}
+    ${rest.length ? `<div class="section-label">Other days</div>${rest.map((h) =>
+      `<div class="row"><div class="title">${esc(titleOf(h))}</div><div class="meta">target ${esc(h.target_per_day ?? 1)}/day</div></div>`).join('')}` : ''}`;
+}
+
+function viewMore() {
+  const goals = recordsOf(data, 'goals').length;
+  const notes = recordsOf(data, 'notebook_pages').length;
+  return `
+    <button class="menu-item" data-act="go" data-view="calendar">Calendar <span>›</span></button>
+    <button class="menu-item" data-act="go" data-view="goals">Goals <span>${goals} ›</span></button>
+    <button class="menu-item" data-act="go" data-view="notebook">Notebook <span>${notes} ›</span></button>
+    <button class="menu-item" data-act="go" data-view="sync">Sync <span>${getToken() ? 'token saved' : 'not set up'} ›</span></button>`;
+}
+
+function viewCalendar() {
+  const y = calMonth.getFullYear();
+  const m = calMonth.getMonth();
+  const first = new Date(y, m, 1);
+  const daysInMonth = new Date(y, m + 1, 0).getDate();
+  const marked = new Set([
+    ...recordsOf(data, 'schedule_items').map((s) => s.date),
+    ...recordsOf(data, 'tasks').map((t) => t.due_date),
+  ]);
+  const iso = (d) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  let cells = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => `<div class="dow">${d}</div>`).join('');
+  cells += '<div></div>'.repeat(first.getDay());
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const date = iso(d);
+    cells += `<button class="cal-day ${date === todayISO() ? 'today' : ''} ${date === calSelected ? 'selected' : ''}"
+      data-act="cal-day" data-date="${date}">${d}${marked.has(date) ? '<span class="dot"></span>' : ''}</button>`;
+  }
+  const snap = dailySnapshot(data, calSelected);
+  const dayTasks = recordsOf(data, 'tasks').filter((t) => t.due_date === calSelected);
+  return `
+    <div class="cal-head">
+      <button class="icon-btn" data-act="cal-prev" aria-label="Previous month">‹</button>
+      <h3>${first.toLocaleString('en', { month: 'long', year: 'numeric' })}</h3>
+      <button class="icon-btn" data-act="cal-next" aria-label="Next month">›</button>
+    </div>
+    <div class="cal-grid">${cells}</div>
+    <div class="section-label">${esc(calSelected)}</div>
+    ${snap.schedule.length ? snap.schedule.map(scheduleRow).join('') : ''}
+    ${dayTasks.length ? dayTasks.map(taskRow).join('') : ''}
+    ${!snap.schedule.length && !dayTasks.length ? '<p class="empty">Nothing on this day.</p>' : ''}`;
+}
+
+function viewGoals() {
+  const steps = recordsOf(data, 'goal_steps');
+  const goals = recordsOf(data, 'goals')
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  if (!goals.length) return '<p class="empty">No goals yet.</p>';
+  return goals.map((g) => {
+    const mine = steps.filter((s) => s.goal_id === g.id);
+    const done = mine.filter((s) => s.done || s.done_at).length;
+    return `<div class="section-label">${esc(titleOf(g))}${mine.length ? ` · ${done}/${mine.length}` : ''}</div>
+      ${mine.length ? mine.map((s) => `<div class="row ${s.done || s.done_at ? 'done' : ''}">
+        <button class="check" data-act="toggle-step" data-id="${esc(s.id)}" aria-label="Toggle step">${s.done || s.done_at ? '✓' : ''}</button>
+        <div class="title">${esc(titleOf(s))}</div></div>`).join('')
+        : '<p class="empty">No steps.</p>'}`;
+  }).join('');
+}
+
+function noteText(page) {
+  return (page.blocks || [])
+    .filter((b) => b.type === 'text')
+    .map((b) => String(b.data?.html || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))
+    .join('\n');
+}
+
+function viewNotebook() {
+  const pages = recordsOf(data, 'notebook_pages')
+    .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+  if (!pages.length) return '<p class="empty">No notebook pages yet. Tap + to write one.</p>';
+  return pages.map((p) => `<div class="row" data-act="open-note" data-id="${esc(p.id)}">
+    <div class="title">${esc(titleOf(p))}</div>
+    <div class="meta">${esc(String(p.updated_at || '').slice(0, 10))}</div></div>`).join('');
+}
+
+function viewSync() {
+  const has = !!getToken();
+  return `
+    <p class="hint">Your planner syncs through one private file —
+    <b>${MEDIATOR.path}</b> in <b>${MEDIATOR.owner}/${MEDIATOR.repo}</b>.
+    This phone pulls it on open and sends your ticks and counts back.</p>
+    <p class="hint">${has ? 'A token is saved on this phone.' : 'No token saved yet, so this phone cannot check for updates. Your planner still works offline here.'}</p>
+    <div class="section-label">Token</div>
+    <p class="hint">Create a fine-grained GitHub token with access to only the
+    <b>${MEDIATOR.repo}</b> repository, Contents: read and write. Paste it here.
+    It stays on this phone only — never in the app code or any repo.</p>
+    <form id="tokenForm">
+      <input id="tokenInput" type="password" autocomplete="off"
+        placeholder="${has ? 'Paste a new token to replace' : 'github_pat_…'}">
+      <div class="sheet-actions">
+        <button class="primary" type="submit">Save token</button>
+        ${has ? '<button class="ghost danger" type="button" data-act="clear-token">Remove</button>' : ''}
+      </div>
+    </form>`;
+}
+
+const VIEWS = {
+  today: ['Today', viewToday], tasks: ['Tasks', viewTasks],
+  habits: ['Habits', viewHabits], more: ['More', viewMore],
+  calendar: ['Calendar', viewCalendar], goals: ['Goals', viewGoals],
+  notebook: ['Notebook', viewNotebook], sync: ['Sync', viewSync],
+};
+
+function render() {
+  const [title, fn] = VIEWS[view];
+  $('#viewTitle').textContent = title;
+  $('#viewSub').textContent = view === 'today'
+    ? new Date().toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' })
+    : '';
+  $('#backBtn').classList.toggle('hidden', ['today', 'tasks', 'habits', 'more'].includes(view));
+  document.querySelectorAll('#pill button').forEach((b) =>
+    b.classList.toggle('active', b.dataset.view === view
+      || (b.dataset.view === 'more' && ['calendar', 'goals', 'notebook', 'sync'].includes(view))));
+  $('#view').innerHTML = fn();
+  const form = $('#tokenForm');
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = $('#tokenInput').value.trim();
+      if (!v) { toast('Paste a token first.'); return; }
+      setToken(v);
+      toast('Token saved on this phone.');
+      await runSync(true);
+    });
+  }
+}
+
+/* ---------- sheets ---------- */
+
+function openSheet(html) {
+  $('#sheet').innerHTML = html;
+  $('#sheetWrap').classList.remove('hidden');
+}
+function closeSheet() { $('#sheetWrap').classList.add('hidden'); }
+
+function addSheet() {
+  openSheet(`<h2>Add</h2>
+    <button class="menu-item" data-act="add-task">Task <span>›</span></button>
+    <button class="menu-item" data-act="add-habit">Habit <span>›</span></button>
+    <button class="menu-item" data-act="add-sched">Schedule item <span>›</span></button>
+    <button class="menu-item" data-act="add-note">Notebook page <span>›</span></button>`);
+}
+
+function taskSheet(task = null) {
+  openSheet(`<h2>${task ? 'Edit task' : 'New task'}</h2>
+    <form id="taskForm">
+      <label>Title</label>
+      <input id="fTitle" required maxlength="200" value="${esc(task?.title || '')}" placeholder="What needs doing?">
+      <label>Due date</label>
+      <input id="fDue" type="date" value="${esc(task?.due_date || todayISO())}">
+      <label>Priority</label>
+      <select id="fPrio">
+        ${['none', 'low', 'medium', 'high'].map((p) =>
+          `<option value="${p}" ${task?.priority === p ? 'selected' : ''}>${p}</option>`).join('')}
+      </select>
+      <div class="sheet-actions">
+        <button class="primary" type="submit">${task ? 'Save' : 'Add task'}</button>
+        <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
+      </div>
+    </form>`);
+  $('#taskForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = $('#fTitle').value.trim();
+    if (!title) return;
+    const patch = { title, due_date: $('#fDue').value || todayISO(), priority: $('#fPrio').value };
+    closeSheet();
+    await commit(task ? editTask(data, task, patch)
+      : addTask(data, { title, dueDate: patch.due_date, priority: patch.priority }),
+    task ? 'Task saved.' : 'Task added.');
+  });
+}
+
+function habitSheet() {
+  openSheet(`<h2>New habit</h2>
+    <form id="habitForm">
+      <label>Title</label>
+      <input id="fTitle" required maxlength="120" placeholder="e.g. Read 10 pages">
+      <label>Times per day</label>
+      <input id="fTarget" type="number" min="1" max="99" value="1">
+      <div class="sheet-actions">
+        <button class="primary" type="submit">Add habit</button>
+        <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
+      </div>
+    </form>`);
+  $('#habitForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = $('#fTitle').value.trim();
+    if (!title) return;
+    closeSheet();
+    await commit(addHabit(data, { title, target: Number($('#fTarget').value) || 1 }), 'Habit added.');
+  });
+}
+
+function schedSheet() {
+  openSheet(`<h2>New schedule item</h2>
+    <form id="schedForm">
+      <label>Title</label>
+      <input id="fTitle" required maxlength="200" placeholder="e.g. X-ray training">
+      <label>Date</label>
+      <input id="fDate" type="date" value="${todayISO()}">
+      <label>Time</label>
+      <input id="fTime" type="time">
+      <div class="sheet-actions">
+        <button class="primary" type="submit">Add</button>
+        <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
+      </div>
+    </form>`);
+  $('#schedForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = $('#fTitle').value.trim();
+    if (!title) return;
+    closeSheet();
+    await commit(addSchedule(data, {
+      title, date: $('#fDate').value, time: $('#fTime').value || null,
+    }), 'Added to schedule.');
+  });
+}
+
+function noteSheet(page = null) {
+  openSheet(`<h2>${page ? 'Notebook page' : 'New page'}</h2>
+    <form id="noteForm">
+      <label>Title</label>
+      <input id="fTitle" required maxlength="200" value="${esc(page?.title || '')}">
+      <label>Text</label>
+      <textarea id="fText">${esc(page ? noteText(page) : '')}</textarea>
+      <div class="sheet-actions">
+        <button class="primary" type="submit">Save</button>
+        <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
+      </div>
+    </form>`);
+  $('#noteForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = $('#fTitle').value.trim();
+    if (!title) return;
+    closeSheet();
+    await commit(saveNote(data, page, { title, text: $('#fText').value }), 'Page saved.');
+  });
+}
+
+/* ---------- events ---------- */
+
+const find = (collection, id) => recordsOf(data, collection).find((r) => r.id === id);
+
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-act]');
+  if (el) {
+    const { act, id } = el.dataset;
+    if (act === 'toggle-task') { e.stopPropagation(); await commit(toggleTask(data, find('tasks', id))); return; }
+    if (act === 'bump-habit') { await commit(bumpHabit(data, find('habits', id))); return; }
+    if (act === 'toggle-sched') { await commit(toggleSchedule(data, find('schedule_items', id), view === 'calendar' ? calSelected : todayISO())); return; }
+    if (act === 'toggle-step') { await commit(toggleGoalStep(data, find('goal_steps', id))); return; }
+    if (act === 'edit-task') { taskSheet(find('tasks', id)); return; }
+    if (act === 'delete-task') { await commit(deleteTask(data, find('tasks', id)), 'Task deleted.'); return; }
+    if (act === 'go') { view = el.dataset.view; render(); return; }
+    if (act === 'cal-day') { calSelected = el.dataset.date; render(); return; }
+    if (act === 'cal-prev') { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); render(); return; }
+    if (act === 'cal-next') { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); render(); return; }
+    if (act === 'open-note') { noteSheet(find('notebook_pages', id)); return; }
+    if (act === 'add-task') { taskSheet(); return; }
+    if (act === 'add-habit') { habitSheet(); return; }
+    if (act === 'add-sched') { schedSheet(); return; }
+    if (act === 'add-note') { noteSheet(); return; }
+    if (act === 'close-sheet') { closeSheet(); return; }
+    if (act === 'clear-token') { setToken(''); toast('Token removed from this phone.'); render(); return; }
+  }
+  const row = e.target.closest('[data-detail]');
+  if (row) document.getElementById(`detail-${row.dataset.detail}`)?.classList.toggle('open');
+});
+
+document.querySelectorAll('#pill button').forEach((b) =>
+  b.addEventListener('click', () => { view = b.dataset.view; render(); }));
+$('#addBtn').addEventListener('click', addSheet);
+$('#sheetBackdrop').addEventListener('click', closeSheet);
+$('#backBtn').addEventListener('click', () => { view = 'more'; render(); });
+$('#syncBtn').addEventListener('click', () => runSync(true));
+window.addEventListener('online', () => runSync(false));
+
+render();
+runSync(false);
