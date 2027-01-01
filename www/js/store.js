@@ -183,6 +183,37 @@ export function toggleSchedule(data, item, dateStr = todayISO()) {
   }));
 }
 
+export function editHabit(data, habit, patch) {
+  return upsert(data, 'habits', touch({ ...habit, ...patch }));
+}
+export function deleteHabit(data, habit) {
+  return upsert(data, 'habits', tombstone(habit));
+}
+export function editSchedule(data, item, patch) {
+  return upsert(data, 'schedule_items', touch({ ...item, ...patch }));
+}
+export function deleteSchedule(data, item) {
+  return upsert(data, 'schedule_items', tombstone(item));
+}
+export function addGoal(data, { title }) {
+  const record = {
+    ...baseRecord(data), title: title.trim().slice(0, 200),
+    status: 'active', done_at: null, position: Date.now(),
+  };
+  return upsert(data, 'goals', record);
+}
+export function addGoalStep(data, { goalId, title }) {
+  const record = {
+    ...baseRecord(data), goal_id: goalId,
+    title: title.trim().slice(0, 200), done: false, done_at: null,
+    position: Date.now(),
+  };
+  return upsert(data, 'goal_steps', record);
+}
+export function deleteNote(data, page) {
+  return upsert(data, 'notebook_pages', tombstone(page));
+}
+
 export function toggleGoalStep(data, step) {
   const done = !(step.done || step.done_at);
   return upsert(data, 'goal_steps', touch({

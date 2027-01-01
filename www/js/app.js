@@ -1,8 +1,10 @@
 import {
   loadData, saveData, seedSampleIfEmpty, todayISO, recordsOf,
   dailySnapshot, addTask, editTask, toggleTask, deleteTask,
-  addHabit, bumpHabit, addSchedule, toggleSchedule, toggleGoalStep,
-  saveNote, getToken, setToken,
+  addHabit, bumpHabit, editHabit, deleteHabit,
+  addSchedule, editSchedule, deleteSchedule, toggleSchedule,
+  addGoal, addGoalStep, toggleGoalStep,
+  saveNote, deleteNote, getToken, setToken,
 } from './store.js';
 import { syncNow, push, MEDIATOR } from './sync.js';
 
@@ -75,10 +77,13 @@ async function commitInner(next, msg) {
 
 function taskRow(t) {
   const done = t.status === 'done';
+  const dueLabel = !t.due_date ? '' : t.due_date < todayISO() && !done
+    ? `overdue · ${esc(t.due_date)}`
+    : t.due_date === todayISO() ? 'today' : esc(t.due_date);
   const meta = [
-    t.due_date && t.due_date < todayISO() && !done ? `overdue · ${esc(t.due_date)}` : '',
+    dueLabel,
     t.priority === 'high' ? '<span class="prio-high">high</span>' : '',
-  ].filter(Boolean).join(' ');
+  ].filter(Boolean).join(' · ');
   return `<div>
     <div class="row ${done ? 'done' : ''}" data-detail="${esc(t.id)}">
       <button class="check" data-act="toggle-task" data-id="${esc(t.id)}" aria-label="Toggle task">${done ? '✓' : ''}</button>
@@ -98,7 +103,7 @@ function taskRow(t) {
 
 function habitRow(h) {
   return `<div class="row ${h.done ? 'done' : ''}">
-    <div class="title">${esc(titleOf(h))}</div>
+    <div class="title" data-act="edit-habit" data-id="${esc(h.id)}">${esc(titleOf(h))}</div>
     <button class="count-pill" data-act="bump-habit" data-id="${esc(h.id)}"
       aria-label="Count ${esc(titleOf(h))}">${esc(h.count)} / ${esc(h.target)}${h.done ? ' ✓' : ''}</button>
   </div>`;
@@ -108,11 +113,25 @@ function scheduleRow(s) {
   return `<div class="row ${s.done ? 'done' : ''}">
     <button class="check" data-act="toggle-sched" data-id="${esc(s.id)}" aria-label="Toggle schedule">${s.done ? '✓' : ''}</button>
     <div class="time">${esc(s.time || '—')}</div>
-    <div class="title">${esc(titleOf(s))}</div>
+    <div class="title" data-act="edit-sched" data-id="${esc(s.id)}">${esc(titleOf(s))}</div>
   </div>`;
 }
 
 /* ---------- views ---------- */
+
+function weekStrip() {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+  let cells = '';
+  for (let i = 0; i < 7; i += 1) {
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+    const iso = todayISO(d);
+    cells += `<button class="week-day ${iso === todayISO() ? 'today' : ''}"
+      data-act="go-day" data-date="${iso}" aria-label="Open ${iso}">
+      <span>${'SMTWTFS'[i]}</span><b>${d.getDate()}</b></button>`;
+  }
+  return `<div class="week-strip">${cells}</div>`;
+}
 
 function viewToday() {
   const snap = dailySnapshot(data);
@@ -120,7 +139,7 @@ function viewToday() {
     + snap.habits.filter((h) => h.done).length
     + snap.schedule.filter((s) => s.done).length;
   const total = snap.tasks.length + snap.habits.length + snap.schedule.length;
-  return `
+  return `${weekStrip()}
     <p class="progress-line">${total ? `<b>${doneCount} of ${total}</b> done today` : 'Nothing planned yet. Tap + to add.'}</p>
     ${snap.schedule.length ? `<div class="section-label">Schedule</div>${snap.schedule.map(scheduleRow).join('')}` : ''}
     <div class="section-label">Tasks</div>
@@ -154,7 +173,6 @@ function viewMore() {
   const goals = recordsOf(data, 'goals').length;
   const notes = recordsOf(data, 'notebook_pages').length;
   return `
-    <button class="menu-item" data-act="go" data-view="calendar">Calendar <span>›</span></button>
     <button class="menu-item" data-act="go" data-view="goals">Goals <span>${goals} ›</span></button>
     <button class="menu-item" data-act="go" data-view="notebook">Notebook <span>${notes} ›</span></button>
     <button class="menu-item" data-act="go" data-view="sync">Sync <span>${getToken() ? 'token saved' : 'not set up'} ›</span></button>`;
@@ -185,8 +203,12 @@ function viewCalendar() {
       <h3>${first.toLocaleString('en', { month: 'long', year: 'numeric' })}</h3>
       <button class="icon-btn" data-act="cal-next" aria-label="Next month">›</button>
     </div>
+    <div class="cal-tools">
+      <button class="ghost" data-act="cal-today">Today</button>
+      <button class="ghost" data-act="add-sched-day">+ Add for this day</button>
+    </div>
     <div class="cal-grid">${cells}</div>
-    <div class="section-label">${esc(calSelected)}</div>
+    <div class="section-label">${esc(new Date(`${calSelected}T12:00:00`).toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' }))}</div>
     ${snap.schedule.length ? snap.schedule.map(scheduleRow).join('') : ''}
     ${dayTasks.length ? dayTasks.map(taskRow).join('') : ''}
     ${!snap.schedule.length && !dayTasks.length ? '<p class="empty">Nothing on this day.</p>' : ''}`;
@@ -196,7 +218,7 @@ function viewGoals() {
   const steps = recordsOf(data, 'goal_steps');
   const goals = recordsOf(data, 'goals')
     .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  if (!goals.length) return '<p class="empty">No goals yet.</p>';
+  if (!goals.length) return '<p class="empty">No goals yet. Tap + to add one.</p>';
   return goals.map((g) => {
     const mine = steps.filter((s) => s.goal_id === g.id);
     const done = mine.filter((s) => s.done || s.done_at).length;
@@ -204,7 +226,8 @@ function viewGoals() {
       ${mine.length ? mine.map((s) => `<div class="row ${s.done || s.done_at ? 'done' : ''}">
         <button class="check" data-act="toggle-step" data-id="${esc(s.id)}" aria-label="Toggle step">${s.done || s.done_at ? '✓' : ''}</button>
         <div class="title">${esc(titleOf(s))}</div></div>`).join('')
-        : '<p class="empty">No steps.</p>'}`;
+        : '<p class="empty">No steps.</p>'}
+      <button class="ghost add-step" data-act="add-step" data-id="${esc(g.id)}">+ Step</button>`;
   }).join('');
 }
 
@@ -220,7 +243,7 @@ function viewNotebook() {
     .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
   if (!pages.length) return '<p class="empty">No notebook pages yet. Tap + to write one.</p>';
   return pages.map((p) => `<div class="row" data-act="open-note" data-id="${esc(p.id)}">
-    <div class="title">${esc(titleOf(p))}</div>
+    <div class="title">${esc(titleOf(p))}<div class="note-preview">${esc(noteText(p).slice(0, 90))}</div></div>
     <div class="meta">${esc(String(p.updated_at || '').slice(0, 10))}</div></div>`).join('');
 }
 
@@ -255,13 +278,24 @@ const VIEWS = {
 function render() {
   const [title, fn] = VIEWS[view];
   $('#viewTitle').textContent = title;
-  $('#viewSub').textContent = view === 'today'
-    ? new Date().toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' })
-    : '';
-  $('#backBtn').classList.toggle('hidden', ['today', 'tasks', 'habits', 'more'].includes(view));
-  document.querySelectorAll('#pill button').forEach((b) =>
-    b.classList.toggle('active', b.dataset.view === view
-      || (b.dataset.view === 'more' && ['calendar', 'goals', 'notebook', 'sync'].includes(view))));
+  const subs = {
+    today: new Date().toLocaleDateString('en', { weekday: 'long', day: 'numeric', month: 'long' }),
+    tasks: `${recordsOf(data, 'tasks').filter((t) => t.status !== 'done').length} open`,
+    habits: 'Tap a name to edit · tap count to add',
+    calendar: 'Tap a day · + adds to that day',
+    more: 'Goals · Notebook · Sync',
+  };
+  $('#viewSub').textContent = subs[view] || '';
+  $('#backBtn').classList.toggle('hidden',
+    ['today', 'tasks', 'calendar', 'habits', 'more'].includes(view));
+  $('#syncBtn').classList.toggle('needs-setup', !getToken());
+  document.querySelectorAll('#pill button').forEach((b) => {
+    const active = b.dataset.view === view
+      || (b.dataset.view === 'more' && ['goals', 'notebook', 'sync'].includes(view));
+    b.classList.toggle('active', active);
+    if (active) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
   $('#view').innerHTML = fn();
   const form = $('#tokenForm');
   if (form) {
@@ -289,7 +323,8 @@ function addSheet() {
     <button class="menu-item" data-act="add-task">Task <span>›</span></button>
     <button class="menu-item" data-act="add-habit">Habit <span>›</span></button>
     <button class="menu-item" data-act="add-sched">Schedule item <span>›</span></button>
-    <button class="menu-item" data-act="add-note">Notebook page <span>›</span></button>`);
+    <button class="menu-item" data-act="add-note">Notebook page <span>›</span></button>
+    <button class="menu-item" data-act="add-goal">Goal <span>›</span></button>`);
 }
 
 function taskSheet(task = null) {
@@ -299,6 +334,8 @@ function taskSheet(task = null) {
       <input id="fTitle" required maxlength="200" value="${esc(task?.title || '')}" placeholder="What needs doing?">
       <label>Due date</label>
       <input id="fDue" type="date" value="${esc(task?.due_date || todayISO())}">
+      <label>Notes</label>
+      <textarea id="fNotes" class="short">${esc(task?.notes || '')}</textarea>
       <label>Priority</label>
       <select id="fPrio">
         ${['none', 'low', 'medium', 'high'].map((p) =>
@@ -313,23 +350,26 @@ function taskSheet(task = null) {
     e.preventDefault();
     const title = $('#fTitle').value.trim();
     if (!title) return;
-    const patch = { title, due_date: $('#fDue').value || todayISO(), priority: $('#fPrio').value };
+    const patch = { title, due_date: $('#fDue').value || todayISO(), priority: $('#fPrio').value, notes: $('#fNotes').value.trim() };
     closeSheet();
-    await commit(task ? editTask(data, task, patch)
-      : addTask(data, { title, dueDate: patch.due_date, priority: patch.priority }),
+    const next = task ? editTask(data, task, patch)
+      : addTask(data, { title, dueDate: patch.due_date, priority: patch.priority });
+    await commit(task || !patch.notes ? next
+      : editTask(next, recordsOf(next, 'tasks').find((t) => t.title === title && t.due_date === patch.due_date), { notes: patch.notes }),
     task ? 'Task saved.' : 'Task added.');
   });
 }
 
-function habitSheet() {
-  openSheet(`<h2>New habit</h2>
+function habitSheet(habit = null) {
+  openSheet(`<h2>${habit ? 'Edit habit' : 'New habit'}</h2>
     <form id="habitForm">
       <label>Title</label>
-      <input id="fTitle" required maxlength="120" placeholder="e.g. Read 10 pages">
+      <input id="fTitle" required maxlength="120" value="${esc(habit ? titleOf(habit) : '')}" placeholder="e.g. Read 10 pages">
       <label>Times per day</label>
-      <input id="fTarget" type="number" min="1" max="99" value="1">
+      <input id="fTarget" type="number" min="1" max="99" value="${esc(habit?.target_per_day ?? 1)}">
       <div class="sheet-actions">
-        <button class="primary" type="submit">Add habit</button>
+        <button class="primary" type="submit">${habit ? 'Save' : 'Add habit'}</button>
+        ${habit ? '<button class="ghost danger" type="button" data-act="delete-habit">Delete</button>' : ''}
         <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
       </div>
     </form>`);
@@ -337,22 +377,31 @@ function habitSheet() {
     e.preventDefault();
     const title = $('#fTitle').value.trim();
     if (!title) return;
+    const target = Math.max(1, Number($('#fTarget').value) || 1);
     closeSheet();
-    await commit(addHabit(data, { title, target: Number($('#fTarget').value) || 1 }), 'Habit added.');
+    await commit(habit
+      ? editHabit(data, habit, { title, name: title, target_per_day: target })
+      : addHabit(data, { title, target }), habit ? 'Habit saved.' : 'Habit added.');
+  });
+  const del = document.querySelector('[data-act="delete-habit"]');
+  if (del) del.addEventListener('click', async () => {
+    closeSheet();
+    await commit(deleteHabit(data, habit), 'Habit deleted.');
   });
 }
 
-function schedSheet() {
-  openSheet(`<h2>New schedule item</h2>
+function schedSheet(item = null, date = null) {
+  openSheet(`<h2>${item ? 'Edit schedule item' : 'New schedule item'}</h2>
     <form id="schedForm">
       <label>Title</label>
-      <input id="fTitle" required maxlength="200" placeholder="e.g. X-ray training">
+      <input id="fTitle" required maxlength="200" value="${esc(item ? titleOf(item) : '')}" placeholder="e.g. X-ray training">
       <label>Date</label>
-      <input id="fDate" type="date" value="${todayISO()}">
+      <input id="fDate" type="date" value="${esc(item?.date || date || todayISO())}">
       <label>Time</label>
-      <input id="fTime" type="time">
+      <input id="fTime" type="time" value="${esc(item?.time || '')}">
       <div class="sheet-actions">
-        <button class="primary" type="submit">Add</button>
+        <button class="primary" type="submit">${item ? 'Save' : 'Add'}</button>
+        ${item ? '<button class="ghost danger" type="button" data-act="delete-sched">Delete</button>' : ''}
         <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
       </div>
     </form>`);
@@ -360,10 +409,35 @@ function schedSheet() {
     e.preventDefault();
     const title = $('#fTitle').value.trim();
     if (!title) return;
+    const patch = { title, date: $('#fDate').value || todayISO(), time: $('#fTime').value || null };
     closeSheet();
-    await commit(addSchedule(data, {
-      title, date: $('#fDate').value, time: $('#fTime').value || null,
-    }), 'Added to schedule.');
+    await commit(item ? editSchedule(data, item, patch) : addSchedule(data, patch),
+      item ? 'Schedule saved.' : 'Added to schedule.');
+  });
+  const del = document.querySelector('[data-act="delete-sched"]');
+  if (del) del.addEventListener('click', async () => {
+    closeSheet();
+    await commit(deleteSchedule(data, item), 'Schedule item deleted.');
+  });
+}
+
+function goalSheet(goalId = null) {
+  openSheet(`<h2>${goalId ? 'New step' : 'New goal'}</h2>
+    <form id="goalForm">
+      <label>Title</label>
+      <input id="fTitle" required maxlength="200" placeholder="${goalId ? 'e.g. Finish chapter 1' : 'e.g. Learn CT positioning'}">
+      <div class="sheet-actions">
+        <button class="primary" type="submit">Add</button>
+        <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
+      </div>
+    </form>`);
+  $('#goalForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = $('#fTitle').value.trim();
+    if (!title) return;
+    closeSheet();
+    await commit(goalId ? addGoalStep(data, { goalId, title }) : addGoal(data, { title }),
+      goalId ? 'Step added.' : 'Goal added.');
   });
 }
 
@@ -376,9 +450,15 @@ function noteSheet(page = null) {
       <textarea id="fText">${esc(page ? noteText(page) : '')}</textarea>
       <div class="sheet-actions">
         <button class="primary" type="submit">Save</button>
+        ${page ? '<button class="ghost danger" type="button" data-act="delete-note">Delete</button>' : ''}
         <button class="ghost" type="button" data-act="close-sheet">Cancel</button>
       </div>
     </form>`);
+  const delNote = document.querySelector('[data-act="delete-note"]');
+  if (delNote) delNote.addEventListener('click', async () => {
+    closeSheet();
+    await commit(deleteNote(data, page), 'Page deleted.');
+  });
   $('#noteForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const title = $('#fTitle').value.trim();
@@ -406,6 +486,19 @@ document.addEventListener('click', async (e) => {
     if (act === 'cal-day') { calSelected = el.dataset.date; render(); return; }
     if (act === 'cal-prev') { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); render(); return; }
     if (act === 'cal-next') { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); render(); return; }
+    if (act === 'edit-habit') { habitSheet(find('habits', id)); return; }
+    if (act === 'edit-sched') { schedSheet(find('schedule_items', id)); return; }
+    if (act === 'add-goal') { goalSheet(); return; }
+    if (act === 'add-step') { goalSheet(id); return; }
+    if (act === 'go-day') {
+      calSelected = el.dataset.date;
+      calMonth = new Date(`${calSelected}T12:00:00`);
+      view = 'calendar'; render(); return;
+    }
+    if (act === 'cal-today') {
+      calSelected = todayISO(); calMonth = new Date(); render(); return;
+    }
+    if (act === 'add-sched-day') { schedSheet(null, calSelected); return; }
     if (act === 'open-note') { noteSheet(find('notebook_pages', id)); return; }
     if (act === 'add-task') { taskSheet(); return; }
     if (act === 'add-habit') { habitSheet(); return; }
@@ -420,7 +513,14 @@ document.addEventListener('click', async (e) => {
 
 document.querySelectorAll('#pill button').forEach((b) =>
   b.addEventListener('click', () => { view = b.dataset.view; render(); }));
-$('#addBtn').addEventListener('click', addSheet);
+$('#addBtn').addEventListener('click', () => {
+  if (view === 'tasks') taskSheet();
+  else if (view === 'habits') habitSheet();
+  else if (view === 'calendar') schedSheet(null, calSelected);
+  else if (view === 'notebook') noteSheet();
+  else if (view === 'goals') goalSheet();
+  else addSheet();
+});
 $('#sheetBackdrop').addEventListener('click', closeSheet);
 $('#backBtn').addEventListener('click', () => { view = 'more'; render(); });
 $('#syncBtn').addEventListener('click', () => runSync(true));
