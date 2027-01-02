@@ -1,7 +1,13 @@
 # Daily Ora design
 
-- Colour: deep ink navy ~70%, warm off-white ~20%, amber/gold ~10% rare/small.
-  Dawn/morning feel. Not Toho Transfer green/black.
+- Colour: black ~70%, white ~20%, amber/gold ~10% rare/small (Asif rejected
+  navy 2027-01-02). Not Toho Transfer green/black.
+- Fancy preview (branch fancy-preview, 2027-01-02): one direction after Asif
+  rejected Design Studio A Dawn Editorial / B Instrument. "Ora glow": soft
+  amber aura, big tight type with amber full-stop, fading hairlines, gradient
+  moments (today coin, plus, progress, focus clock), jewel pill navbar,
+  true full screen. Still minimal, flat unless glass opted in. Preview only
+  until Asif's phone verdict; main unchanged.
 - One primary thing per screen. Big plain words, say it once, generous space.
 - Today: what's-next hero, then schedule (time order), tasks (open/priority),
   habits (count/target). Week strip one-tap to a day.

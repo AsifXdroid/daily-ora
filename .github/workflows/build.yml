@@ -79,6 +79,45 @@ jobs:
           cp android-res/values/ic_launcher_background.xml "$RES/values/"
           ls "$RES/mipmap-anydpi-v26" "$RES/drawable"
 
+      - name: True full screen (hide system bars, swipe brings them back briefly)
+        run: |
+          MAIN=$(find android/app/src/main/java -name MainActivity.java | head -1)
+          echo "patching $MAIN"
+          cat > "$MAIN" <<'JAVA'
+          package com.asifxdroid.dailyora;
+
+          import android.os.Bundle;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  hideSystemBars();
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      hideSystemBars();
+                  }
+              }
+
+              private void hideSystemBars() {
+                  WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(
+                          getWindow(), getWindow().getDecorView());
+                  controller.setSystemBarsBehavior(
+                          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                  controller.hide(WindowInsetsCompat.Type.systemBars());
+              }
+          }
+          JAVA
+          cat "$MAIN"
+
       - name: Stable signing if keystore secrets exist (never in repo/chat)
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -176,6 +215,15 @@ jobs:
           else
             NOTES="Debug-signed TEST build of Daily Ora. Sideload to test; phone test is the final verdict. Sync needs a fine-grained token for the private mediator repo, entered in More -> Sync."
           fi
-          gh release create "$TAG" dist/*.apk \
-            --title "Daily Ora $TAG" \
-            --notes "$NOTES"
+          if [ "${{ github.ref_name }}" != "main" ]; then
+            # Branch builds are design previews: prerelease, never Latest,
+            # so the in-app updater (releases/latest) never offers them.
+            gh release create "$TAG" dist/*.apk \
+              --prerelease \
+              --title "Daily Ora $TAG FANCY DESIGN PREVIEW (not main)" \
+              --notes "Design preview from branch ${{ github.ref_name }} — not main, main stays the Latest release until Asif's phone verdict. $NOTES"
+          else
+            gh release create "$TAG" dist/*.apk \
+              --title "Daily Ora $TAG" \
+              --notes "$NOTES"
+          fi

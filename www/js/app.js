@@ -245,7 +245,7 @@ function viewToday() {
   return `${weekStrip()}${hero}
     <div class="quick-row"><button class="ghost" data-act="go" data-view="focus">${I.timer} Focus ${focus.mins}m</button>
     <button class="ghost" data-act="go" data-view="capture">${I.bolt} Capture${mods.capture.length?` (${mods.capture.length})`:''}</button></div>
-    ${total ? `<p class="progress-line"><b data-roll="${doneCount}">0</b> of ${total} done today</p>
+    ${total ? `<p class="progress-line"><b data-roll="${doneCount}">0</b> of ${total} done today<span class="pct">${pct}%</span></p>
       <div class="progress-bar"><i style="width:${pct}%"></i></div>` : ''}
     ${snap.schedule.length ? `<div class="section-label">Schedule</div>${snap.schedule.map(scheduleRow).join('')}` : ''}
     <div class="section-label">Tasks</div>
