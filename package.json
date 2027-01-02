@@ -2,7 +2,8 @@
   "dependencies": {
     "@capacitor/android": "9.2.0",
     "@capacitor/core": "9.2.0",
-    "daily-ora-updater": "file:./plugins/daily-ora-updater"
+    "daily-ora-updater": "file:./plugins/daily-ora-updater",
+    "@capacitor/app": "9.0.3"
   },
   "description": "Daily Ora planner phone app, Capacitor Android, GitHub-file sync",
   "devDependencies": {

@@ -15,6 +15,21 @@ let calMonth = new Date();
 let calSelected = todayISO();
 let lastSync = null;
 let calExpanded = false;
+let navStack = [];
+let sheetOpen = false;
+let sheetReturn = null;
+let openDetailId = null;
+let taskQuery = '';
+let noteQuery = '';
+const MOD_KEY='dailyora.modules.v1';
+const loadMods=()=>{try{return JSON.parse(localStorage.getItem(MOD_KEY))||{}}catch{return{}}};
+const saveMods=(m)=>localStorage.setItem(MOD_KEY,JSON.stringify(m));
+let mods=Object.assign({capture:[],groceries:[],money:[],fitness:[],supplements:[],care:[],work:[],vision:[],focusLog:[]},loadMods());
+const saveMod=()=>saveMods(mods);
+const mid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+let focus={mins:25,left:25*60,running:false,timer:null,task:''};
+const fmtT=(sec)=>`${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`;
+
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
   .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -28,6 +43,9 @@ const I = {
   goal: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></svg>',
   note: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9L19 7.5v13H6z"/><path d="M14.5 3.5v4.5H19M9 12h6M9 15.5h6"/></svg>',
   sync: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4h-4"/></svg>',
+  timer: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2.5h6"/></svg>',
+  bolt: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4.5 13.5H11L9.5 22 19 10h-6.5z"/></svg>',
+  list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>',
   sliders: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="18" cy="17" r="2.2"/></svg>',
 };
 
@@ -127,7 +145,7 @@ function taskRow(t) {
     </div>
     <div class="detail" id="detail-${esc(t.id)}">
       ${t.notes ? `<div>${esc(t.notes)}</div>` : ''}
-      <div>${t.due_date ? `Due ${esc(t.due_date)}` : 'No due date'} · priority ${esc(t.priority || 'none')}</div>
+      <div>${t.due_date ? `Due ${esc(t.due_date)}${t.due_time?' '+esc(t.due_time):''}` : 'No due date'} · priority ${esc(t.priority || 'none')}${t.repeat?' · repeats '+esc(t.repeat):''}</div>
       <div class="actions">
         <button class="ghost" data-act="edit-task" data-id="${esc(t.id)}">Edit</button>
         <button class="ghost danger" data-act="delete-task" data-id="${esc(t.id)}">Delete</button>
@@ -225,6 +243,8 @@ function viewToday() {
          <p class="when">Tap + to add your first thing.</p></div>`;
   const pct = total ? Math.round((doneCount / total) * 100) : 0;
   return `${weekStrip()}${hero}
+    <div class="quick-row"><button class="ghost" data-act="go" data-view="focus">${I.timer} Focus ${focus.mins}m</button>
+    <button class="ghost" data-act="go" data-view="capture">${I.bolt} Capture${mods.capture.length?` (${mods.capture.length})`:''}</button></div>
     ${total ? `<p class="progress-line"><b data-roll="${doneCount}">0</b> of ${total} done today</p>
       <div class="progress-bar"><i style="width:${pct}%"></i></div>` : ''}
     ${snap.schedule.length ? `<div class="section-label">Schedule</div>${snap.schedule.map(scheduleRow).join('')}` : ''}
@@ -235,12 +255,13 @@ function viewToday() {
 }
 
 function viewTasks() {
-  const tasks = recordsOf(data, 'tasks').sort((a, b) =>
+  const q=taskQuery.trim().toLowerCase();
+  const tasks = recordsOf(data, 'tasks').filter(t=>!q||titleOf(t).toLowerCase().includes(q)||String(t.notes||'').toLowerCase().includes(q)).sort((a, b) =>
     ((a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0))
     || String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))
     || (a.position ?? 0) - (b.position ?? 0));
-  return tasks.length ? tasks.map(taskRow).join('')
-    : '<p class="empty">No tasks yet.<br>Tap + to add one.</p>';
+  return `<input class="search" id="taskSearch" placeholder="Search tasks" value="${esc(taskQuery)}">`+(tasks.length ? tasks.map(taskRow).join('')
+    : '<p class="empty">No tasks match.<br>Tap + to add one.</p>');
 }
 
 function viewHabits() {
@@ -250,7 +271,7 @@ function viewHabits() {
   const rest = all.filter((h) => !todayIds.has(h.id));
   return `
     <div class="section-label">Today</div>
-    ${snap.habits.length ? snap.habits.map(habitRow).join('') : '<p class="empty">No habits scheduled today.</p>'}
+    ${snap.habits.length ? snap.habits.map(h=>habitRow(h)+`<div class="week-dots">${weekDots(h)}</div>`).join('') : '<p class="empty">No habits scheduled today.</p>'}
     ${rest.length ? `<div class="section-label">Other days</div>${rest.map((h) =>
       `<div class="row"><div class="title">${esc(titleOf(h))}</div><div class="meta">${esc(h.target_per_day ?? 1)} a day</div></div>`).join('')}` : ''}`;
 }
@@ -269,6 +290,9 @@ function viewMore() {
     ${menuItem('go', 'habits', I.goal, 'Habits', '')}
     ${menuItem('go', 'goals', I.goal, 'Goals', goals ? String(goals) : '')}
     ${menuItem('go', 'notebook', I.note, 'Notebook', notes ? String(notes) : '')}
+    ${menuItem('go', 'focus', I.timer, 'Focus timer', focus.running?fmtT(focus.left):'')}
+    ${menuItem('go', 'capture', I.bolt, 'Quick capture', mods.capture.length?String(mods.capture.length):'')}
+    ${menuItem('go', 'life', I.list, 'Life lists', 'Groceries · Money · Fitness')}
     ${menuItem('go', 'sync', I.sync, 'Sync', getToken() ? 'On' : 'Not set up')}
     ${menuItem('go', 'settings', I.sliders, 'Settings', glassOn() ? 'Glass on' : '')}`;
 }
@@ -281,6 +305,11 @@ function viewSettings() {
       <button class="toggle" role="switch" aria-checked="${glassOn()}"
         data-act="toggle-glass" aria-label="Glass effect"></button>
     </div>
+    <div class="section-label">Accent</div>
+    <div class="chip-row">${[['amber','Amber'],['green','Soft green'],['white','White']].map(([v,l])=>`<button class="ghost chip ${accentPref()===v?'on':''}" data-act="accent" data-v="${v}">${l}</button>`).join('')}</div>
+    <div class="section-label">Text size</div>
+    <div class="chip-row">${[['s','Small'],['m','Medium'],['l','Large']].map(([v,l])=>`<button class="ghost chip ${fontPref()===v?'on':''}" data-act="fontsize" data-v="${v}">${l}</button>`).join('')}</div>
+    <p class="hint">Black stays. Accent and text size stay on this phone.
     <p class="hint">Off is flat and calm. On adds a soft blur behind the
     floating bar, add button and messages. Nothing else changes.</p>`;
 }
@@ -330,11 +359,15 @@ function viewGoals() {
   return goals.map((g) => {
     const mine = steps.filter((s) => s.goal_id === g.id);
     const done = mine.filter((s) => s.done || s.done_at).length;
+    const pct=mine.length?Math.round(done/mine.length*100):0;
     return `<div class="goal-head"><h3>${esc(titleOf(g))}</h3>
-      ${mine.length ? `<span class="meta">${done} / ${mine.length}</span>` : ''}</div>
+      ${mine.length ? `<span class="meta">${done} / ${mine.length} · ${pct}%</span>` : ''}
+      <button class="ghost mini" data-act="delete-goal" data-id="${esc(g.id)}">Delete</button></div>
+      ${mine.length?`<div class="progress-bar"><i style="width:${pct}%"></i></div>`:''}
       ${mine.length ? mine.map((s) => `<div class="row ${s.done || s.done_at ? 'done' : ''}">
         <button class="check" data-act="toggle-step" data-id="${esc(s.id)}" aria-label="Toggle step">${I.check}</button>
-        <div class="title">${esc(titleOf(s))}</div></div>`).join('')
+        <div class="title">${esc(titleOf(s))}</div>
+        <button class="ghost mini" data-act="delete-step" data-id="${esc(s.id)}">Delete</button></div>`).join('')
         : '<p class="empty">No steps yet.</p>'}
       <button class="ghost add-step" data-act="add-step" data-id="${esc(g.id)}">Add step</button>`;
   }).join('');
@@ -348,10 +381,13 @@ function noteText(page) {
 }
 
 function viewNotebook() {
+  const q=noteQuery.trim().toLowerCase();
   const pages = recordsOf(data, 'notebook_pages')
+    .filter(pg=>!q||titleOf(pg).toLowerCase().includes(q)||noteText(pg).toLowerCase().includes(q))
     .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-  if (!pages.length) return '<p class="empty">No pages yet.<br>Tap + to write one.</p>';
-  return pages.map((p) => `<div class="row" data-act="open-note" data-id="${esc(p.id)}">
+  const search=`<input class="search" id="noteSearch" placeholder="Search notebook" value="${esc(noteQuery)}">`;
+  if (!pages.length) return search+'<p class="empty">No pages match.<br>Tap + to write one.</p>';
+  return search+pages.map((p) => `<div class="row" data-act="open-note" data-id="${esc(p.id)}">
     <div class="title">${esc(titleOf(p))}<div class="note-preview">${esc(noteText(p).slice(0, 90))}</div></div>
     <div class="meta">${esc(String(p.updated_at || '').slice(0, 10))}</div></div>`).join('');
 }
@@ -380,12 +416,93 @@ function viewSync() {
     </form>`;
 }
 
+
+const accentPref=()=>localStorage.getItem('dailyora.accent')||'amber';
+const fontPref=()=>localStorage.getItem('dailyora.fontsize')||'m';
+function applyPrefs(){
+  const accents={amber:'#e8a33d',green:'#4ade80',white:'#ffffff'};
+  document.documentElement.style.setProperty('--accent',accents[accentPref()]||accents.amber);
+  document.body.classList.remove('fs-s','fs-l');
+  if(fontPref()==='s')document.body.classList.add('fs-s');
+  if(fontPref()==='l')document.body.classList.add('fs-l');
+}
+function weekDots(h){
+  const logs=recordsOf(data,'habit_logs').filter(l=>l.habit_id===h.id);
+  const byDate=new Map(logs.map(l=>[l.date,l.count||0]));
+  let out='';let streak=0;
+  for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const iso=todayISO(d);
+    const done=(byDate.get(iso)||0)>=(h.target||h.target_per_day||1);
+    out+=`<span class="wdot ${done?'on':''}" title="${iso}"></span>`;}
+  for(let i=0;;i++){const d=new Date();d.setDate(d.getDate()-i);const iso=todayISO(d);
+    if((byDate.get(iso)||0)>=(h.target||h.target_per_day||1))streak++;else if(i===0)continue;else break;if(i>365)break;}
+  return out+`<span class="meta">${streak?streak+' day streak':'last 7 days'}</span>`;
+}
+const localNote='<p class="hint">On this phone only for now — not synced. Nothing is silently lost: it stays here until sync for these lists is built deliberately.</p>';
+function listView(key,title,placeholder,extra=''){
+  const items=mods[key]||[];
+  return `${extra}<form class="inline-add" data-list="${key}"><input name="t" required maxlength="160" placeholder="${placeholder}"><button class="primary" type="submit">Add</button></form>
+  ${items.length?items.map(it=>`<div class="row ${it.done?'done':''}">
+    <button class="check" data-act="mod-toggle" data-k="${key}" data-id="${it.id}" aria-label="Toggle">${I.check}</button>
+    <div class="title">${esc(it.t)}${it.sub?`<div class="note-preview">${esc(it.sub)}</div>`:''}</div>
+    ${it.amt!=null?`<div class="meta">₹${esc(it.amt)}</div>`:''}
+    <button class="ghost mini" data-act="mod-del" data-k="${key}" data-id="${it.id}">Delete</button></div>`).join('')
+    :'<p class="empty">Nothing here yet.</p>'}${localNote}`;
+}
+function viewLife(){
+  return `
+    ${menuItem('go','groceries',I.list,'Groceries',String(mods.groceries.filter(x=>!x.done).length||''))}
+    ${menuItem('go','money',I.list,'Money','')}
+    ${menuItem('go','fitness',I.goal,'Fitness','')}
+    ${menuItem('go','supplements',I.check,'Supplements','')}
+    ${menuItem('go','care',I.note,'Care','')}
+    ${menuItem('go','work',I.list,'Work','')}
+    ${menuItem('go','vision',I.goal,'Vision','')}
+    ${menuItem('go','assistant',I.bolt,'Assistant','Quick add by words')}`;
+}
+function viewFocus(){
+  const todayMins=mods.focusLog.filter(f=>f.date===todayISO()).reduce((a,f)=>a+f.mins,0);
+  return `<div class="focus-clock">${fmtT(focus.left)}</div>
+  <p class="hint" style="text-align:center">${focus.running?'Focusing. One thing only.':'Pick a length, tap Start.'}${todayMins?` Done today: ${todayMins} min.`:''}</p>
+  <div class="chip-row center">${[15,25,50].map(m=>`<button class="ghost chip ${focus.mins===m?'on':''}" data-act="focus-mins" data-v="${m}">${m} min</button>`).join('')}</div>
+  <div class="sheet-actions center">
+    ${focus.running?'<button class="primary" data-act="focus-pause">Pause</button>':'<button class="primary" data-act="focus-start">Start</button>'}
+    <button class="ghost" data-act="focus-reset">Reset</button></div>
+  ${mods.focusLog.length?`<div class="section-label">Recent sessions</div>${mods.focusLog.slice(-5).reverse().map(f=>`<div class="row"><div class="title">${f.mins} min focus</div><div class="meta">${esc(f.date)}</div></div>`).join('')}`:''}
+  ${localNote}`;
+}
+function viewCapture(){
+  return `<form class="inline-add" data-list="capture"><input name="t" required maxlength="200" placeholder="Capture anything, sort later"><button class="primary" type="submit">Capture</button></form>
+  ${mods.capture.length?mods.capture.map(it=>`<div class="row"><div class="title">${esc(it.t)}</div>
+    <button class="ghost mini" data-act="capture-task" data-id="${it.id}">Task</button>
+    <button class="ghost mini" data-act="capture-note" data-id="${it.id}">Note</button>
+    <button class="ghost mini" data-act="mod-del" data-k="capture" data-id="${it.id}">Delete</button></div>`).join('')
+    :'<p class="empty">Inbox empty. Capture first, decide later.</p>'}${localNote}`;
+}
+function viewMoney(){
+  const total=mods.money.reduce((a,x)=>a+(Number(x.amt)||0),0);
+  return listView('money','Money','What was it? e.g. Food -80',`<p class="progress-line">Balance of entries: <b>₹${total}</b> · add amount at end, minus for spending</p>`);
+}
+function viewAssistant(){
+  return `<p class="hint">Type it plainly. Examples: <b>task Read chapter 2</b> · <b>habit Water 4</b> · <b>note Idea for tomorrow</b> · <b>capture Call home</b></p>
+  <form class="inline-add" id="assistantForm"><input name="t" required maxlength="200" placeholder="task / habit / note / capture …"><button class="primary" type="submit">Do it</button></form>`;
+}
+
 const VIEWS = {
   today: ['Today', viewToday], tasks: ['Tasks', viewTasks],
   habits: ['Habits', viewHabits], more: ['More', viewMore],
   calendar: ['Calendar', viewCalendar], goals: ['Goals', viewGoals],
   notebook: ['Notebook', viewNotebook], sync: ['Sync', viewSync],
   settings: ['Settings', viewSettings],
+  focus: ['Focus', viewFocus], capture: ['Quick capture', viewCapture],
+  life: ['Life lists', viewLife],
+  groceries: ['Groceries', () => listView('groceries','Groceries','Add item')],
+  money: ['Money', viewMoney],
+  fitness: ['Fitness', () => listView('fitness','Fitness','e.g. Walk 30 min')],
+  supplements: ['Supplements', () => listView('supplements','Supplements','e.g. Vitamin D')],
+  care: ['Care', () => listView('care','Care','Care reminder')],
+  work: ['Work', () => listView('work','Work','Work item')],
+  vision: ['Vision', () => listView('vision','Vision','Vision / goal note')],
+  assistant: ['Assistant', viewAssistant],
 };
 const PILL_VIEWS = ['today', 'tasks', 'more'];
 
@@ -410,7 +527,7 @@ function render(animate = false) {
   };
   $('#viewSub').textContent = subs[view] || '';
   $('#viewSub').classList.toggle('tappable', view === 'today');
-  $('#backBtn').classList.toggle('hidden', PILL_VIEWS.includes(view));
+  $('#backBtn').classList.toggle('hidden', view==='today' && !navStack.length && !calExpanded);
   $('#syncBtn').classList.toggle('needs-setup', !getToken());
   document.querySelectorAll('#pill button').forEach((b) => {
     const active = b.dataset.view === view
@@ -428,6 +545,22 @@ function render(animate = false) {
   }
   rollNumbers();
   requestAnimationFrame(moveGlide);
+  const ts=$('#taskSearch'); if(ts) ts.addEventListener('input',()=>{taskQuery=ts.value;const v=ts.value;render();const n=$('#taskSearch');n.focus();n.setSelectionRange(v.length,v.length);});
+  const ns=$('#noteSearch'); if(ns) ns.addEventListener('input',()=>{noteQuery=ns.value;const v=ns.value;render();const n=$('#noteSearch');n.focus();n.setSelectionRange(v.length,v.length);});
+  document.querySelectorAll('.inline-add[data-list]').forEach(f=>f.addEventListener('submit',async(e)=>{
+    e.preventDefault();const key=f.dataset.list;let t=f.t.value.trim();if(!t)return;
+    let amt=null; if(key==='money'){const m=t.match(/(-?\d+(?:\.\d+)?)\s*$/); if(m){amt=Number(m[1]);t=t.slice(0,m.index).trim()||'Entry';}}
+    mods[key].unshift({id:mid(),t,amt,done:false,date:todayISO()});saveMod();render();toast('Added.');
+  }));
+  const af=$('#assistantForm'); if(af) af.addEventListener('submit',async(e)=>{
+    e.preventDefault();const raw=af.t.value.trim();const m=raw.match(/^(task|habit|note|capture)\s+(.+)$/i);
+    if(!m){toast('Start with task, habit, note or capture.');return;}
+    const kind=m[1].toLowerCase();let rest=m[2].trim();closeSheet();
+    if(kind==='task') await commit(addTask(data,{title:rest,dueDate:todayISO()}),'Task added.');
+    else if(kind==='habit'){const hm=rest.match(/^(.*?)\s+(\d+)$/);await commit(addHabit(data,{title:hm?hm[1]:rest,target:hm?Number(hm[2]):1}),'Habit added.');}
+    else if(kind==='note') await commit(saveNote(data,null,{title:rest.slice(0,60),text:rest}),'Note saved.');
+    else {mods.capture.unshift({id:mid(),t:rest,done:false,date:todayISO()});saveMod();render();toast('Captured.');}
+  });
   const form = $('#tokenForm');
   if (form) {
     form.addEventListener('submit', async (e) => {
@@ -441,11 +574,36 @@ function render(animate = false) {
   }
 }
 
-function go(next) { view = next; render(true); window.scrollTo(0, 0); }
+function go(next, push=true) {
+  if (next === view) { render(true); return; }
+  if (push) navStack.push({view, calExpanded, calSelected});
+  view = next; render(true); window.scrollTo(0, 0);
+}
+function handleBack() {
+  if (sheetOpen) {
+    if (sheetReturn) { const r=sheetReturn; sheetReturn=null; r(); }
+    else closeSheet();
+    return true;
+  }
+  if (openDetailId) {
+    document.getElementById(`detail-${openDetailId}`)?.classList.remove('open');
+    openDetailId=null; return true;
+  }
+  if (view==='today' && calExpanded) { calExpanded=false; render(); return true; }
+  if (navStack.length) {
+    const prev=navStack.pop();
+    view=prev.view; calExpanded=prev.calExpanded; calSelected=prev.calSelected;
+    render(true); window.scrollTo(0,0); return true;
+  }
+  if (view!=='today') { view='today'; render(true); return true; }
+  return false; // root Today, nothing open: allow exit
+}
+window.__dailyOraBack = handleBack;
 
 /* ---------- sheets ---------- */
 
-function openSheet(html) {
+function openSheet(html, returnTo=null) {
+  sheetOpen=true; sheetReturn=returnTo;
   $('#sheet').innerHTML = html;
   $('#sheetWrap').classList.remove('hidden');
   document.body.classList.add('sheet-open');
@@ -453,6 +611,7 @@ function openSheet(html) {
   if (first) setTimeout(() => first.focus(), 280);
 }
 function closeSheet() {
+  sheetOpen=false; sheetReturn=null;
   $('#sheetWrap').classList.add('hidden');
   document.body.classList.remove('sheet-open');
 }
@@ -466,7 +625,9 @@ function addSheet() {
     ${item('add-habit', I.goal, 'Habit')}
     ${item('add-sched', I.cal, 'Schedule item')}
     ${item('add-note', I.note, 'Notebook page')}
-    ${item('add-goal', I.goal, 'Goal')}`);
+    ${item('add-goal', I.goal, 'Goal')}
+    ${item('go-capture', I.bolt, 'Quick capture')}
+    ${item('go-focus', I.timer, 'Focus timer')}`);
 }
 
 function sheetActions(saveLabel, extra = '') {
@@ -475,13 +636,17 @@ function sheetActions(saveLabel, extra = '') {
     <button class="ghost" type="button" data-act="close-sheet">Cancel</button></div>`;
 }
 
-function taskSheet(task = null) {
+function taskSheet(task = null, fromAdd=false) {
   openSheet(`<h2>${task ? 'Edit task' : 'New task'}</h2>
     <form id="taskForm">
       <label>Title</label>
       <input id="fTitle" required maxlength="200" value="${esc(task?.title || '')}" placeholder="What needs doing?">
       <label>Due date</label>
       <input id="fDue" type="date" value="${esc(task?.due_date || todayISO())}">
+      <label>Time (optional)</label>
+      <input id="fTime" type="time" value="${esc(task?.due_time || '')}">
+      <label>Repeat</label>
+      <select id="fRepeat">${['','daily','weekly','monthly'].map(r=>`<option value="${r}" ${task?.repeat===r?'selected':''}>${r||'never'}</option>`).join('')}</select>
       <label>Notes</label>
       <textarea id="fNotes" class="short">${esc(task?.notes || '')}</textarea>
       <label>Priority</label>
@@ -491,21 +656,22 @@ function taskSheet(task = null) {
       </select>
       ${sheetActions(task ? 'Save' : 'Add task')}
     </form>`);
+  if (fromAdd) sheetReturn=addSheet;
   $('#taskForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const title = $('#fTitle').value.trim();
     if (!title) return;
-    const patch = { title, due_date: $('#fDue').value || todayISO(), priority: $('#fPrio').value, notes: $('#fNotes').value.trim() };
+    const patch = { title, due_date: $('#fDue').value || todayISO(), due_time: $('#fTime').value||null, repeat: $('#fRepeat').value||null, priority: $('#fPrio').value, notes: $('#fNotes').value.trim() };
     closeSheet();
     const next = task ? editTask(data, task, patch)
       : addTask(data, { title, dueDate: patch.due_date, priority: patch.priority });
-    await commit(task || !patch.notes ? next
-      : editTask(next, recordsOf(next, 'tasks').find((t) => t.title === title && t.due_date === patch.due_date), { notes: patch.notes }),
+    await commit(task ? next
+      : editTask(next, recordsOf(next, 'tasks').find((t) => t.title === title && t.due_date === patch.due_date), { notes: patch.notes, due_time: patch.due_time, repeat: patch.repeat }),
     task ? 'Task saved.' : 'Task added.');
   });
 }
 
-function habitSheet(habit = null) {
+function habitSheet(habit = null, fromAdd=false) {
   openSheet(`<h2>${habit ? 'Edit habit' : 'New habit'}</h2>
     <form id="habitForm">
       <label>Title</label>
@@ -515,6 +681,7 @@ function habitSheet(habit = null) {
       ${sheetActions(habit ? 'Save' : 'Add habit',
         habit ? '<button class="ghost danger" type="button" data-act="delete-habit">Delete</button>' : '')}
     </form>`);
+  if (fromAdd) sheetReturn=addSheet;
   $('#habitForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const title = $('#fTitle').value.trim();
@@ -532,7 +699,7 @@ function habitSheet(habit = null) {
   });
 }
 
-function schedSheet(item = null, date = null) {
+function schedSheet(item = null, date = null, fromAdd=false) {
   openSheet(`<h2>${item ? 'Edit schedule item' : 'New schedule item'}</h2>
     <form id="schedForm">
       <label>Title</label>
@@ -544,6 +711,7 @@ function schedSheet(item = null, date = null) {
       ${sheetActions(item ? 'Save' : 'Add',
         item ? '<button class="ghost danger" type="button" data-act="delete-sched">Delete</button>' : '')}
     </form>`);
+  if (fromAdd) sheetReturn=addSheet;
   $('#schedForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const title = $('#fTitle').value.trim();
@@ -560,13 +728,14 @@ function schedSheet(item = null, date = null) {
   });
 }
 
-function goalSheet(goalId = null) {
+function goalSheet(goalId = null, fromAdd=false) {
   openSheet(`<h2>${goalId ? 'New step' : 'New goal'}</h2>
     <form id="goalForm">
       <label>Title</label>
       <input id="fTitle" required maxlength="200" placeholder="${goalId ? 'e.g. Finish chapter 1' : 'e.g. Learn CT positioning'}">
       ${sheetActions('Add')}
     </form>`);
+  if (fromAdd) sheetReturn=addSheet;
   $('#goalForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const title = $('#fTitle').value.trim();
@@ -577,7 +746,7 @@ function goalSheet(goalId = null) {
   });
 }
 
-function noteSheet(page = null) {
+function noteSheet(page = null, fromAdd=false) {
   openSheet(`<h2>${page ? 'Notebook page' : 'New page'}</h2>
     <form id="noteForm">
       <label>Title</label>
@@ -592,6 +761,7 @@ function noteSheet(page = null) {
     closeSheet();
     await commit(deleteNote(data, page), 'Page deleted.');
   });
+  if (fromAdd) sheetReturn=addSheet;
   $('#noteForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const title = $('#fTitle').value.trim();
@@ -627,7 +797,7 @@ document.addEventListener('click', async (e) => {
     if (act === 'cal-next') { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); render(); return; }
     if (act === 'edit-habit') { habitSheet(find('habits', id)); return; }
     if (act === 'edit-sched') { schedSheet(find('schedule_items', id)); return; }
-    if (act === 'add-goal') { goalSheet(); return; }
+    if (act === 'add-goal') { goalSheet(null,true); return; }
     if (act === 'add-step') { goalSheet(id); return; }
     if (act === 'go-day') {
       calSelected = el.dataset.date;
@@ -639,12 +809,28 @@ document.addEventListener('click', async (e) => {
     }
     if (act === 'add-sched-day') { schedSheet(null, calSelected); return; }
     if (act === 'open-note') { noteSheet(find('notebook_pages', id)); return; }
-    if (act === 'add-task') { taskSheet(); return; }
-    if (act === 'add-habit') { habitSheet(); return; }
-    if (act === 'add-sched') { schedSheet(); return; }
-    if (act === 'add-note') { noteSheet(); return; }
+    if (act === 'add-task') { taskSheet(null,true); return; }
+    if (act === 'add-habit') { habitSheet(null,true); return; }
+    if (act === 'add-sched') { schedSheet(null,null,true); return; }
+    if (act === 'add-note') { noteSheet(null,true); return; }
     if (act === 'close-sheet') { closeSheet(); return; }
     if (act === 'clear-token') { setToken(''); setBanner(null); toast('Token removed from this phone.'); render(); return; }
+    if (act === 'go-capture') { closeSheet(); go('capture'); return; }
+    if (act === 'go-focus') { closeSheet(); go('focus'); return; }
+    if (act === 'accent') { localStorage.setItem('dailyora.accent',el.dataset.v); applyPrefs(); render(); return; }
+    if (act === 'fontsize') { localStorage.setItem('dailyora.fontsize',el.dataset.v); applyPrefs(); render(); return; }
+    if (act === 'mod-toggle') { const it=mods[el.dataset.k].find(x=>x.id===id); if(it){it.done=!it.done;saveMod();render();} return; }
+    if (act === 'mod-del') { mods[el.dataset.k]=mods[el.dataset.k].filter(x=>x.id!==id); saveMod(); render(); return; }
+    if (act === 'capture-task') { const it=mods.capture.find(x=>x.id===id); mods.capture=mods.capture.filter(x=>x.id!==id); saveMod(); await commit(addTask(data,{title:it.t,dueDate:todayISO()}),'Task added.'); return; }
+    if (act === 'capture-note') { const it=mods.capture.find(x=>x.id===id); mods.capture=mods.capture.filter(x=>x.id!==id); saveMod(); await commit(saveNote(data,null,{title:it.t.slice(0,60),text:it.t}),'Note saved.'); return; }
+    if (act === 'delete-goal') { const g=find('goals',id); const {tombstone}=await import('./merge.js'); let n=await import('./store.js').then(m=>m.upsert(data,'goals',tombstone(g))); await commit(n,'Goal deleted.'); return; }
+    if (act === 'delete-step') { const st=find('goal_steps',id); const mg=await import('./merge.js'); const ms=await import('./store.js'); await commit(ms.upsert(data,'goal_steps',mg.tombstone(st)),'Step deleted.'); return; }
+    if (act === 'focus-mins') { focus.mins=Number(el.dataset.v); focus.left=focus.mins*60; focus.running=false; clearInterval(focus.timer); render(); return; }
+    if (act === 'focus-start') { focus.running=true; clearInterval(focus.timer);
+      focus.timer=setInterval(()=>{ focus.left--; if(focus.left<=0){clearInterval(focus.timer);focus.running=false;focus.left=focus.mins*60;mods.focusLog.push({id:mid(),mins:focus.mins,date:todayISO()});saveMod();toast('Focus done.');} if(view==='focus')render(); },1000);
+      render(); return; }
+    if (act === 'focus-pause') { focus.running=false; clearInterval(focus.timer); render(); return; }
+    if (act === 'focus-reset') { focus.running=false; clearInterval(focus.timer); focus.left=focus.mins*60; render(); return; }
     if (act === 'toggle-glass') {
       const next = !glassOn();
       localStorage.setItem(GLASS_KEY, next ? '1' : '0');
@@ -655,7 +841,8 @@ document.addEventListener('click', async (e) => {
     }
   }
   const row = e.target.closest('[data-detail]');
-  if (row) document.getElementById(`detail-${row.dataset.detail}`)?.classList.toggle('open');
+  if (row) { const d=document.getElementById(`detail-${row.dataset.detail}`); d?.classList.toggle('open');
+    openDetailId=d?.classList.contains('open')?row.dataset.detail:null; }
 });
 
 document.querySelectorAll('#pill button').forEach((b) =>
@@ -666,10 +853,12 @@ $('#addBtn').addEventListener('click', () => {
   else if (view === 'calendar') schedSheet(null, calSelected);
   else if (view === 'notebook') noteSheet();
   else if (view === 'goals') goalSheet();
+  else if (['groceries','money','fitness','supplements','care','work','vision','capture'].includes(view)) document.querySelector('.inline-add input')?.focus();
+  else if (view === 'focus' || view === 'life' || view === 'assistant') addSheet();
   else addSheet();
 });
 $('#sheetBackdrop').addEventListener('click', closeSheet);
-$('#backBtn').addEventListener('click', () => go('more'));
+$('#backBtn').addEventListener('click', () => handleBack());
 $('#syncBtn').addEventListener('click', () => runSync(true));
 $('#viewSub').addEventListener('click', () => {
   if (view === 'today') { calExpanded = !calExpanded; render(); }
@@ -677,8 +866,23 @@ $('#viewSub').addEventListener('click', () => {
 window.addEventListener('online', () => runSync(false));
 window.addEventListener('resize', moveGlide);
 
+applyPrefs();
 render();
 runSync(false);
+/* Hardware back: never close app except root Today with nothing open.
+   Capacitor App plugin (native) + history trap fallback (browser). */
+try {
+  const AppPlugin = window.Capacitor?.Plugins?.App;
+  if (AppPlugin?.addListener) {
+    AppPlugin.addListener('backButton', () => {
+      if (!handleBack()) AppPlugin.exitApp?.();
+    });
+  }
+} catch { /* web preview: history trap below */ }
+history.pushState({dailyOra:true}, '');
+window.addEventListener('popstate', () => {
+  if (handleBack()) history.pushState({dailyOra:true}, '');
+});
 
 /* ---------- auto-update: check once per open, Update / Not now only ----------
    State machine in the sheet itself (never a disappearing toast):
