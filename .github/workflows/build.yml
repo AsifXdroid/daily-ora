@@ -90,7 +90,7 @@ jobs:
             echo "No signing secrets set: debug-signed TEST build (labelled as such)."
             exit 0
           fi
-          echo "$KS_B64" | base64 -d > android/release.keystore
+          printf %s "$KS_B64" | tr -d '[:space:]' | base64 -d > android/release.keystore
           python3 - <<'PYEOF'
           import pathlib
           p = pathlib.Path("android/app/build.gradle")
