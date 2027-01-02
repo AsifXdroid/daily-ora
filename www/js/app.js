@@ -299,6 +299,9 @@ function viewMore() {
 
 function viewSettings() {
   return `
+    <div class="section-label">Design preview — compare, then choose</div>
+    <div class="chip-row">${[['a','A · Dawn Editorial'],['b','B · Instrument']].map(([v,l])=>`<button class="ghost chip ${dirPref()===v?'on':''}" data-act="direction" data-v="${v}">${l}</button>`).join('')}</div>
+    <p class="hint">Same app, two looks. Use each for a day, tell Yue A or B. Nothing final until you choose.</p>
     <div class="menu-item" style="cursor:default">
       <span class="grow">Glass effect
         <div class="note-preview">Floating bar and buttons only</div></span>
@@ -419,12 +422,15 @@ function viewSync() {
 
 const accentPref=()=>localStorage.getItem('dailyora.accent')||'amber';
 const fontPref=()=>localStorage.getItem('dailyora.fontsize')||'m';
+const dirPref=()=>localStorage.getItem('dailyora.direction')||'a';
 function applyPrefs(){
   const accents={amber:'#e8a33d',green:'#4ade80',white:'#ffffff'};
   document.documentElement.style.setProperty('--accent',accents[accentPref()]||accents.amber);
   document.body.classList.remove('fs-s','fs-l');
   if(fontPref()==='s')document.body.classList.add('fs-s');
   if(fontPref()==='l')document.body.classList.add('fs-l');
+  document.body.classList.remove('dir-a','dir-b');
+  document.body.classList.add(dirPref()==='b'?'dir-b':'dir-a');
 }
 function weekDots(h){
   const logs=recordsOf(data,'habit_logs').filter(l=>l.habit_id===h.id);
@@ -818,6 +824,7 @@ document.addEventListener('click', async (e) => {
     if (act === 'go-capture') { closeSheet(); go('capture'); return; }
     if (act === 'go-focus') { closeSheet(); go('focus'); return; }
     if (act === 'accent') { localStorage.setItem('dailyora.accent',el.dataset.v); applyPrefs(); render(); return; }
+    if (act === 'direction') { localStorage.setItem('dailyora.direction',el.dataset.v); applyPrefs(); render(); toast(el.dataset.v==='b'?'Direction B · Instrument':'Direction A · Dawn Editorial'); return; }
     if (act === 'fontsize') { localStorage.setItem('dailyora.fontsize',el.dataset.v); applyPrefs(); render(); return; }
     if (act === 'mod-toggle') { const it=mods[el.dataset.k].find(x=>x.id===id); if(it){it.done=!it.done;saveMod();render();} return; }
     if (act === 'mod-del') { mods[el.dataset.k]=mods[el.dataset.k].filter(x=>x.id!==id); saveMod(); render(); return; }

@@ -267,3 +267,63 @@ button.mini{min-height:38px;padding:7px 13px;font-size:13px;flex:none}
 .week-dots .meta{color:var(--faint);font-size:13px;margin-left:6px}
 body.fs-s{font-size:15px} body.fs-l{font-size:18px}
 body.fs-l .row .title{font-size:19px} body.fs-s .row .title{font-size:15px}
+
+/* ===== Design Studio preview: two directions, same app =====
+   A Dawn Editorial: poster type, thin rules, no cards, amber kicker.
+   B Instrument: precise grid, panel rows, tabular numerals, segmented. */
+
+/* --- A --- */
+body.dir-a #topbar{padding:34px 24px 0}
+body.dir-a #topbar h1{font-size:46px;font-weight:700;letter-spacing:-.045em}
+body.dir-a #viewSub{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:600}
+body.dir-a main{padding:8px 24px 44px}
+body.dir-a .hero{padding:28px 0 10px;border-bottom:2px solid var(--text)}
+body.dir-a .hero .next{font-size:36px;line-height:1.12;font-weight:650}
+body.dir-a .section-label{color:var(--accent);margin:36px 0 2px}
+body.dir-a .row{padding:19px 0;border-bottom:1px solid #333}
+body.dir-a .row .title{font-size:19px}
+body.dir-a .check{border-radius:9px;border-color:#555}
+body.dir-a .week-strip{gap:0;border-bottom:1px solid #333;padding-bottom:12px}
+body.dir-a .week-day{background:none;border-radius:0;padding:8px 0}
+body.dir-a .week-day.today{background:none;box-shadow:inset 0 -3px 0 var(--accent)}
+body.dir-a .week-day.today span,body.dir-a .week-day.today b{color:var(--text)}
+body.dir-a .menu-item{font-size:21px;padding:23px 0}
+body.dir-a .search,body.dir-a .inline-add input{border-radius:4px;background:none}
+body.dir-a button.primary,body.dir-a button.ghost{border-radius:4px}
+body.dir-a #pill{border-radius:20px;background:#0d0d0d}
+body.dir-a #pillGlide{border-radius:14px}
+body.dir-a #addBtn{border-radius:18px}
+body.dir-a #sheet{border-radius:8px 8px 0 0}
+body.dir-a .focus-clock{font-size:88px;font-weight:700}
+body.dir-a .cal-day{border-radius:8px}
+body.dir-a .cal-day.selected{background:var(--accent);color:var(--accent-ink)}
+
+/* --- B --- */
+body.dir-b{--panel:#111;--panel-2:#1a1a1a;--line:#2b2b2b}
+body.dir-b #topbar{padding:22px 18px 2px}
+body.dir-b #topbar h1{font-size:27px;font-weight:650;letter-spacing:.02em;text-transform:uppercase}
+body.dir-b #viewSub{font-size:13px;font-variant-numeric:tabular-nums;letter-spacing:.04em}
+body.dir-b main{padding:8px 18px 44px}
+body.dir-b .hero{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px;margin-top:12px}
+body.dir-b .hero .next{font-size:24px}
+body.dir-b .section-label{margin:26px 2px 10px}
+body.dir-b .row{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:8px;min-height:60px}
+body.dir-b .row:last-child{border-bottom:1px solid var(--line)}
+body.dir-b .row .time{font-variant-numeric:tabular-nums;letter-spacing:.03em}
+body.dir-b .detail{padding:2px 16px 16px}
+body.dir-b .week-strip{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:8px;gap:4px}
+body.dir-b .week-day{background:none;border-radius:10px}
+body.dir-b .week-day.today{background:var(--accent)}
+body.dir-b .week-day.today span,body.dir-b .week-day.today b{color:var(--accent-ink)}
+body.dir-b .menu-item{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:8px;font-size:17px}
+body.dir-b .menu-item:last-child{border-bottom:1px solid var(--line)}
+body.dir-b .search,body.dir-b .inline-add input{border-radius:12px}
+body.dir-b button.primary,body.dir-b button.ghost{border-radius:12px}
+body.dir-b .chip{border-radius:10px}
+body.dir-b #pill{border-radius:16px;background:#161616}
+body.dir-b #pillGlide{border-radius:11px}
+body.dir-b #addBtn{border-radius:16px}
+body.dir-b #sheet{border-radius:18px 18px 0 0}
+body.dir-b .focus-clock{font-size:72px;letter-spacing:-.02em}
+body.dir-b .cal-day{border-radius:10px}
+body.dir-b .count-btn{border-radius:10px}
